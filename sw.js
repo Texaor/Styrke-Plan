@@ -1,7 +1,21 @@
-const CACHE = 'styrkeplan-v70';
+const CACHE = 'styrkeplan-v82';
+const MEDIA_EXT = /\.(mp4|png|svg|jpg|jpeg|webp|ico|woff2?)$/i;
+const CORE_MEDIA = [
+  './icon-180.png?v=82',
+  './icon-512.png?v=82',
+  './icon.svg?v=82',
+  './bg-loop.mp4?v=82'
+];
 
 self.addEventListener('install', function(event){
   self.skipWaiting();
+  event.waitUntil(
+    caches.open(CACHE).then(function(cache){
+      return Promise.all(CORE_MEDIA.map(function(url){
+        return cache.add(url).catch(function(){ return null; });
+      }));
+    })
+  );
 });
 
 self.addEventListener('activate', function(event){
@@ -18,14 +32,45 @@ self.addEventListener('fetch', function(event){
   var req = event.request;
   if(req.method !== 'GET') return;
 
-  // Network-first strategy for all files so updates always come through immediately
-  event.respondWith(
-    fetch(req, {cache: 'no-store'}).then(function(res){
-      var copy = res.clone();
-      caches.open(CACHE).then(function(cache){ cache.put(req, copy); });
-      return res;
-    }).catch(function(){
-      return caches.match(req);
-    })
-  );
+  var url;
+  try {
+    url = new URL(req.url);
+  } catch(e) {
+    return;
+  }
+
+  if(url.origin !== self.location.origin) return;
+
+  var isMedia = MEDIA_EXT.test(url.pathname);
+
+  if(isMedia){
+    event.respondWith(
+      caches.match(req, { ignoreSearch: false }).then(function(hit){
+        if(hit) return hit;
+        return fetch(req).then(function(res){
+          if(res && res.ok){
+            var copy = res.clone();
+            caches.open(CACHE).then(function(cache){ cache.put(req, copy); });
+          }
+          return res;
+        }).catch(function(){
+          return caches.match(req, { ignoreSearch: true });
+        });
+      })
+    );
+  } else {
+    event.respondWith(
+      fetch(req, { cache: 'no-store' }).then(function(res){
+        if(res && res.ok){
+          var copy = res.clone();
+          caches.open(CACHE).then(function(cache){ cache.put(req, copy); });
+        }
+        return res;
+      }).catch(function(){
+        return caches.match(req).then(function(hit){
+          return hit || caches.match('./index.html');
+        });
+      })
+    );
+  }
 });
