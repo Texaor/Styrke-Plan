@@ -162,6 +162,30 @@
     return day === 1 || day === 3 || day === 5;
   }
 
+  function isSickDay(stateObj, dateKey){
+    return !!(stateObj && stateObj.dayMode && stateObj.dayMode[dateKey] === 'sick');
+  }
+
+  function isHeavyDayMode(stateObj, dateKey){
+    return !!(stateObj && stateObj.dayMode && stateObj.dayMode[dateKey] === 'heavy');
+  }
+
+  function getRecentSickDates(stateObj, beforeDateKey, windowDays){
+    const days = windowDays || 7;
+    const parts = String(beforeDateKey || '').split('-');
+    if(parts.length !== 3) return [];
+    const base = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10), 12, 0, 0, 0);
+    const found = [];
+    const modes = (stateObj && stateObj.dayMode) || {};
+    for(let i = 1; i <= days; i++){
+      const prev = new Date(base);
+      prev.setDate(base.getDate() - i);
+      const pk = keyOf(prev);
+      if(modes[pk] === 'sick') found.push(pk);
+    }
+    return found.sort();
+  }
+
   function formatMMSS(totalSec){
     const s = Math.max(0, Math.ceil(totalSec));
     const m = Math.floor(s / 60);
@@ -398,71 +422,32 @@
     return base;
   }
 
-  /* Idempotent Step Loading State Machine (with Deload & Cycle-Lock Guards) */
-  function applyStepLoadingLog(stateObj, liftKey, dateKey, kgRaw, repsRaw, approved, isDeloadSession){
-    if(!stateObj.lifts || !stateObj.lifts[liftKey]){
-      return { status: 'error', message: 'Ukjent øvelse.' };
-    }
+  /* Applies or reverts Step Loading credit for a single lift on dateKey ONLY when sessionCompleted is true */
+  function applyStepLoadingForLiftOnDate(stateObj, liftKey, dateKey, sessionCompleted){
+    if(!stateObj.lifts || !stateObj.lifts[liftKey]) return { status: 'error' };
     const lift = stateObj.lifts[liftKey];
     if(!Array.isArray(lift.approvedDates)) lift.approvedDates = [];
     if(!Array.isArray(lift.failedDates)) lift.failedDates = [];
 
-    const kgClean = String(kgRaw == null ? '' : kgRaw).trim().replace(',', '.');
-    const repsClean = String(repsRaw == null ? '' : repsRaw).trim();
-    const logId = dateKey + '|' + liftKey;
+    const log = stateObj.liftLogs && stateObj.liftLogs[dateKey + '|' + liftKey];
+    const isSick = isSickDay(stateObj, dateKey);
+    const isDeload = !!(log && log.deload);
+    const isHeavy = !!(log && log.heavyDay);
+    const wantsApproval = !!(log && log.approved && !isSick && !isDeload && !isHeavy && sessionCompleted);
 
-    // Deload guard: log the session cleanly without touching weight, approvedDates, or failStreak
-    if(isDeloadSession){
-      stateObj.liftLogs[logId] = {
-        kg: kgClean,
-        reps: repsClean,
-        date: dateKey,
-        lift: liftKey,
-        approved: false,
-        deload: true,
-        ts: Date.now()
-      };
-      return {
-        status: 'deload-saved',
-        newWeight: lift.weight,
-        message: LIFT_META[liftKey].short + ': Deload-økt lagret (' + displayKg(kgClean) + ' kg × ' + repsClean + '). Stegteller uendret.'
-      };
-    }
-
-    stateObj.liftLogs[logId] = {
-      kg: kgClean,
-      reps: repsClean,
-      date: dateKey,
-      lift: liftKey,
-      approved: !!approved,
-      deload: false,
-      ts: Date.now()
-    };
-
-    if(approved){
+    if(wantsApproval){
       lift.failedDates = lift.failedDates.filter(function(d){ return d !== dateKey; });
 
-      // Idempotency guard 1: this exact date already triggered a promotion
       if(lift.lastPromotion && lift.lastPromotion.date === dateKey){
         lift.failStreak = 0;
-        return {
-          status: 'already-promoted',
-          newWeight: lift.weight,
-          message: LIFT_META[liftKey].short + ': Logg oppdatert (økt 2/2 allerede godkjent for denne datoen).'
-        };
+        return { status: 'already-promoted', newWeight: lift.weight };
       }
 
-      // Idempotency guard 2: this exact date is already recorded as 1/2
       if(lift.approvedDates.indexOf(dateKey) !== -1){
         lift.failStreak = 0;
-        return {
-          status: 'already-approved',
-          newWeight: lift.weight,
-          message: LIFT_META[liftKey].short + ': Logg oppdatert (økt 1/2 allerede telt for denne datoen).'
-        };
+        return { status: 'already-approved', newWeight: lift.weight };
       }
 
-      // Lock in any previous cycle promotion once a newer session is approved
       if(lift.lastPromotion && dateKey > lift.lastPromotion.date){
         lift.lastPromotion = null;
       }
@@ -482,20 +467,11 @@
         };
         lift.weight = roundToStep(lift.weight + lift.step, lift.step);
         lift.approvedDates = [];
-        return {
-          status: 'promoted',
-          newWeight: lift.weight,
-          message: LIFT_META[liftKey].short + ': Økt 2/2 godkjent! Neste mål økt til ' + displayKg(lift.weight) + ' kg.'
-        };
+        return { status: 'promoted', newWeight: lift.weight };
       }
 
-      return {
-        status: 'approved-1',
-        newWeight: lift.weight,
-        message: LIFT_META[liftKey].short + ': Økt 1/2 godkjent på ' + displayKg(lift.weight) + ' kg. 1 økt igjen før økning!'
-      };
+      return { status: 'approved-1', newWeight: lift.weight };
     } else {
-      // Revert promotion ONLY if this exact date triggered it and no newer dates are approved
       if(lift.lastPromotion && lift.lastPromotion.date === dateKey && lift.approvedDates.length === 0){
         lift.weight = lift.lastPromotion.prevWeight;
         lift.approvedDates = lift.lastPromotion.prevApprovedDates.slice();
@@ -504,23 +480,136 @@
         lift.approvedDates = lift.approvedDates.filter(function(d){ return d !== dateKey; });
       }
 
-      if(lift.failedDates.indexOf(dateKey) === -1){
-        lift.failedDates.push(dateKey);
-        lift.failedDates.sort();
+      if(log && !isSick && !isDeload && sessionCompleted && !log.approved){
+        if(lift.failedDates.indexOf(dateKey) === -1){
+          lift.failedDates.push(dateKey);
+          lift.failedDates.sort();
+        }
+      } else {
+        lift.failedDates = lift.failedDates.filter(function(d){ return d !== dateKey; });
       }
       lift.failStreak = lift.failedDates.length;
 
-      return {
-        status: 'saved-no-inc',
-        newWeight: lift.weight,
-        failStreak: lift.failStreak,
-        message: LIFT_META[liftKey].short + ': Lagret uten økning. Beholder ' + displayKg(lift.weight) + ' kg neste gang.'
-      };
+      return { status: 'saved-no-inc', newWeight: lift.weight, failStreak: lift.failStreak };
     }
   }
 
+  /* Recomputes Step Loading cleanly when a day's completion status or log changes */
+  function syncStepLoadingForDate(stateObj, dateKey){
+    const completed = !!(stateObj.done && stateObj.done[dateKey] && !isSickDay(stateObj, dateKey));
+    const results = {};
+    LIFT_ORDER.forEach(function(lk){
+      results[lk] = applyStepLoadingForLiftOnDate(stateObj, lk, dateKey, completed);
+    });
+    return results;
+  }
+
+  function applyStepLoadingLog(stateObj, liftKey, dateKey, kgRaw, repsRaw, approved, isDeloadSession){
+    if(!stateObj.lifts || !stateObj.lifts[liftKey]){
+      return { status: 'error', message: 'Ukjent øvelse.' };
+    }
+    const lift = stateObj.lifts[liftKey];
+    const kgClean = String(kgRaw == null ? '' : kgRaw).trim().replace(',', '.');
+    const repsClean = String(repsRaw == null ? '' : repsRaw).trim();
+    const logId = dateKey + '|' + liftKey;
+    const isSick = isSickDay(stateObj, dateKey);
+    const isHeavy = !isSick && !isDeloadSession && isHeavyDayMode(stateObj, dateKey);
+
+    if(isSick){
+      return {
+        status: 'sick-blocked',
+        newWeight: lift.weight,
+        message: 'Dagen er markert som Syk / Uvel – Step Loading er pauset så du får hvile trygt.'
+      };
+    }
+
+    if(isDeloadSession){
+      stateObj.liftLogs[logId] = {
+        kg: kgClean,
+        reps: repsClean,
+        date: dateKey,
+        lift: liftKey,
+        approved: false,
+        deload: true,
+        heavyDay: false,
+        ts: Date.now()
+      };
+      syncStepLoadingForDate(stateObj, dateKey);
+      return {
+        status: 'deload-saved',
+        newWeight: lift.weight,
+        message: LIFT_META[liftKey].short + ': Deload-økt lagret (' + displayKg(kgClean) + ' kg × ' + repsClean + '). Stegteller uendret.'
+      };
+    }
+
+    if(isHeavy && approved){
+      stateObj.liftLogs[logId] = {
+        kg: kgClean,
+        reps: repsClean,
+        date: dateKey,
+        lift: liftKey,
+        approved: false,
+        deload: false,
+        heavyDay: true,
+        ts: Date.now()
+      };
+      syncStepLoadingForDate(stateObj, dateKey);
+      return {
+        status: 'heavy-no-step',
+        newWeight: lift.weight,
+        message: LIFT_META[liftKey].short + ': Lagret på Tung dag (-5 %). Tung dag teller ikke mot vektøkning.'
+      };
+    }
+
+    stateObj.liftLogs[logId] = {
+      kg: kgClean,
+      reps: repsClean,
+      date: dateKey,
+      lift: liftKey,
+      approved: !!approved,
+      deload: false,
+      heavyDay: isHeavy,
+      ts: Date.now()
+    };
+
+    const isDone = !!(stateObj.done && stateObj.done[dateKey]);
+    syncStepLoadingForDate(stateObj, dateKey);
+
+    if(approved){
+      if(!isDone){
+        return {
+          status: 'pending-complete',
+          newWeight: lift.weight,
+          message: LIFT_META[liftKey].short + ': Lagret som godkjent. Økningen teller først når du trykker «Fullfør økt»!'
+        };
+      }
+      const isPromToday = !!(lift.lastPromotion && lift.lastPromotion.date === dateKey);
+      if(isPromToday){
+        return {
+          status: 'promoted',
+          newWeight: lift.weight,
+          message: LIFT_META[liftKey].short + ': Økt 2/2 fullført! Neste mål økt til ' + displayKg(lift.weight) + ' kg.'
+        };
+      }
+      return {
+        status: 'approved-1',
+        newWeight: lift.weight,
+        message: LIFT_META[liftKey].short + ': Økt 1/2 godkjent på ' + displayKg(lift.weight) + ' kg. 1 fullført økt igjen før økning!'
+      };
+    }
+
+    return {
+      status: 'saved-no-inc',
+      newWeight: lift.weight,
+      failStreak: lift.failStreak,
+      message: LIFT_META[liftKey].short + ': Lagret uten økning. Beholder ' + displayKg(lift.weight) + ' kg neste gang.'
+    };
+  }
+
   function countBuildWeeksSinceDeload(stateObj){
-    const doneDates = Object.keys(stateObj.done || {}).filter(function(k){ return !!stateObj.done[k]; }).sort();
+    const doneDates = Object.keys(stateObj.done || {}).filter(function(k){
+      return !!stateObj.done[k] && !isSickDay(stateObj, k);
+    }).sort();
     const cutoff = stateObj.lastDeloadDate || '';
     const weeks = {};
     doneDates.forEach(function(dk){
@@ -591,7 +680,7 @@
     return warmups.map(function(w){ return displayKg(w.kg) + '×' + w.reps; }).join(' · ');
   }
 
-  function makeMainLiftBlock(liftKey, stateObj, dateKey, isDeload, isHeavyDay){
+  function makeMainLiftBlock(liftKey, stateObj, dateKey, isDeload, isHeavyDay, isSick){
     const m = LIFT_META[liftKey];
     const lift = stateObj.lifts[liftKey];
     const isPromotedToday = !!(lift.lastPromotion && lift.lastPromotion.date === dateKey);
@@ -601,7 +690,10 @@
 
     let badge = 'Steg ' + approvedCount + '/2';
     let badgeClass = 'accent';
-    if(isDeload){
+    if(isSick){
+      badge = 'SYK · HVIL';
+      badgeClass = 'warn';
+    } else if(isDeload){
       badge = 'DELOAD -10%';
       badgeClass = 'warn';
     } else if(isPromotedToday){
@@ -623,11 +715,13 @@
         warmup: '1×6 kroppsvekt',
         work: setsCount + '×' + m.topReps + ' med +' + displayKg(effTop) + ' kg',
         platesHtml: '',
-        note: isDeload
-          ? 'Deload: ca. 10 % lettere ekstravekt og 1 færre arbeidssett. Lagret toppvekt (+' + displayKg(lift.weight) + ' kg) beholdes.'
-          : (isPromotedToday
-            ? 'Økt 2/2 fullført i dag! Neste onsdag øker Dips til +' + displayKg(lift.weight) + ' kg.'
-            : 'Step Loading: +' + displayKg(lift.step) + ' kg etter 2 godkjente økter. Nåværende status: ' + approvedCount + '/2.'),
+        note: isSick
+          ? 'Sykdomsdag: hopp over økten og prioriter hvile. Vekt og steg (' + approvedCount + '/2) holdes trygt.'
+          : (isDeload
+            ? 'Deload: ca. 10 % lettere ekstravekt og 1 færre arbeidssett. Lagret toppvekt (+' + displayKg(lift.weight) + ' kg) beholdes.'
+            : (isPromotedToday
+              ? 'Økt 2/2 fullført i dag! Neste onsdag øker Dips til +' + displayKg(lift.weight) + ' kg.'
+              : 'Step Loading: +' + displayKg(lift.step) + ' kg etter 2 fullførte og godkjente økter. Status: ' + approvedCount + '/2.')),
         pause: 'Pause: ' + m.pause,
         pauseSec: m.pauseSec
       };
@@ -656,13 +750,15 @@
       warmup: formatWarmupText(warmups),
       work: '1×' + m.topReps + ' Toppsett (' + displayKg(effTop) + ' kg, RIR 1–2) + ' + boSets + '×' + m.backoffReps + ' Eksplosive back-off (' + displayKg(backoffWeight) + ' kg)',
       platesHtml: platesHtml,
-      note: isDeload
-        ? 'Deloaduke: -10 % belastning og 1 færre back-off-sett. Toppvekt (' + displayKg(lift.weight) + ' kg) og teller (' + approvedCount + '/2) påvirkes ikke.'
-        : (isPromotedToday
-          ? 'Økt 2/2 godkjent i dag på ' + displayKg(effTop) + ' kg! Neste uke er nytt mål ' + displayKg(lift.weight) + ' kg.'
-          : (isHeavyDay
-            ? 'Tung dag (-5 %): Hold teknikken skarp. Lagret toppvekt (' + displayKg(lift.weight) + ' kg) forblir uendret.'
-            : 'Step Loading: +' + displayKg(lift.step) + ' kg etter 2 godkjente økter (nå ' + approvedCount + '/2). Maks fart opp på back-off-settene.')),
+      note: isSick
+        ? 'Sykdomsdag: stå over løftet og la kroppen bli frisk. Toppvekt (' + displayKg(lift.weight) + ' kg) og teller (' + approvedCount + '/2) påvirkes ikke.'
+        : (isDeload
+          ? 'Deloaduke: -10 % belastning og 1 færre back-off-sett. Toppvekt (' + displayKg(lift.weight) + ' kg) og teller (' + approvedCount + '/2) påvirkes ikke.'
+          : (isPromotedToday
+            ? 'Økt 2/2 fullført og godkjent i dag på ' + displayKg(effTop) + ' kg! Neste uke er nytt mål ' + displayKg(lift.weight) + ' kg.'
+            : (isHeavyDay
+              ? 'Tung dag (-5 %): Hold teknikken skarp. Tung dag teller ikke mot Step Loading (' + displayKg(lift.weight) + ' kg).'
+              : 'Step Loading: +' + displayKg(lift.step) + ' kg etter 2 fullførte godkjente økter (nå ' + approvedCount + '/2).'))),
       pause: 'Pause: ' + m.pause,
       pauseSec: m.pauseSec
     };
@@ -672,10 +768,11 @@
     const day = date.getDay();
     const week = planWeek(date);
     const dk = keyOf(date);
-    const isDeload = !!stateObj.deloadActive;
-    const isHeavyDay = !isDeload && stateObj.dayMode && stateObj.dayMode[dk] === 'heavy';
+    const isSick = isSickDay(stateObj, dk);
+    const isDeload = !isSick && !!stateObj.deloadActive;
+    const isHeavyDay = !isSick && !isDeload && isHeavyDayMode(stateObj, dk);
     const variant = getCardioVariantForDate(date, stateObj);
-    const tagSuffix = isDeload ? ' · DELOAD' : (isHeavyDay ? ' · TUNG DAG (-5%)' : '');
+    const tagSuffix = isSick ? ' · SYK / HVIL' : (isDeload ? ' · DELOAD' : (isHeavyDay ? ' · TUNG DAG (-5%)' : ''));
 
     if(day === 1){
       const squatBase = stateObj.lifts.kneboy.weight;
@@ -710,8 +807,8 @@
                 work: 'Hofteåpning, ankelmobilitet, skuldersirkler og 2 lette oppvarmingsrunder med stang.',
                 note: 'Ingen mage/rygghev før tunge drag – spar buktrykket og korsryggen.'
               },
-              makeMainLiftBlock('mark', stateObj, dk, isDeload, isHeavyDay),
-              makeMainLiftBlock('smalbenk', stateObj, dk, isDeload, isHeavyDay),
+              makeMainLiftBlock('mark', stateObj, dk, isDeload, isHeavyDay, isSick),
+              makeMainLiftBlock('smalbenk', stateObj, dk, isDeload, isHeavyDay, isSick),
               {
                 id: 'ex_pause_kneboy',
                 title: 'Pause-knebøy (teknikk & fart)',
@@ -828,7 +925,7 @@
             meta: '~54 min',
             items: [
               hangupsItem,
-              makeMainLiftBlock('dips', stateObj, dk, isDeload, isHeavyDay),
+              makeMainLiftBlock('dips', stateObj, dk, isDeload, isHeavyDay, isSick),
               {
                 id: 'ex_hantelpress',
                 title: 'Sittende hantelpress',
@@ -885,8 +982,8 @@
                 pause: 'Pause: 75–90 sek',
                 pauseSec: 90
               },
-              makeMainLiftBlock('kneboy', stateObj, dk, isDeload, isHeavyDay),
-              makeMainLiftBlock('benk', stateObj, dk, isDeload, isHeavyDay),
+              makeMainLiftBlock('kneboy', stateObj, dk, isDeload, isHeavyDay, isSick),
+              makeMainLiftBlock('benk', stateObj, dk, isDeload, isHeavyDay, isSick),
               {
                 id: 'ex_bulgarske',
                 title: 'Bulgarske utfall',
@@ -1065,6 +1162,9 @@
     getEffectiveWeight: getEffectiveWeight,
     migrateLegacyState: migrateLegacyState,
     applyStepLoadingLog: applyStepLoadingLog,
+    syncStepLoadingForDate: syncStepLoadingForDate,
+    isSickDay: isSickDay,
+    getRecentSickDates: getRecentSickDates,
     getCardioPhases: getCardioPhases,
     getWorkoutPlan: getWorkoutPlan,
     buildSvgChart: buildSvgChart,
@@ -1102,7 +1202,6 @@
   let accOpen = false;
   let cardioGuideOpen = !!(state.cgTimer && state.cgTimer.running);
 
-  // Hydrate persisted timers from state (survives iOS background tab reloads!)
   let restTimer = Object.assign({ running: false, endAt: null, remainingMs: 0, totalMs: 0 }, state.restTimer || {});
   let cgTimer = {
     cardioTypeId: (state.cgTimer && state.cgTimer.cardioTypeId) || null,
@@ -1148,10 +1247,9 @@
     el.textContent = msg;
     el.classList.add('show');
     if(toastTimeout) clearTimeout(toastTimeout);
-    toastTimeout = setTimeout(function(){ el.classList.remove('show'); }, 3400);
+    toastTimeout = setTimeout(function(){ el.classList.remove('show'); }, 3600);
   }
 
-  /* Web Audio API gentle beep (works on iOS Safari after user gesture) */
   function playBeep(freq, durationMs, count){
     if(!state.soundOn) return;
     try {
@@ -1197,7 +1295,6 @@
     } catch(e) {}
   }
 
-  /* Stopwatch helpers */
   function getStopwatchMs(){
     const sw = state.stopwatch || { running: false, startedAt: null, accumulatedMs: 0 };
     if(sw.running && sw.startedAt){
@@ -1238,7 +1335,6 @@
     updateStopwatchUI();
   }
 
-  /* Rest Timer helpers */
   function startRestSeconds(sec){
     const ms = sec * 1000;
     restTimer = { running: true, endAt: Date.now() + ms, remainingMs: ms, totalMs: ms };
@@ -1314,11 +1410,10 @@
     btn.textContent = restTimer.running ? 'Pause' : (rem > 0 ? 'Fortsett' : 'Start 3:00');
   }
 
-  /* Live Treadmill Interval Guide helpers (non-destructive across day switches) */
   function loadCardioGuide(cardioTypeId, forceReset){
     if(!forceReset && cgTimer.cardioTypeId === cardioTypeId && cgTimer.phases.length) return;
     if(!forceReset && cgTimer.running && cgTimer.cardioTypeId && cgTimer.cardioTypeId !== cardioTypeId){
-      return; // Keep active timer running even if user browses calendar
+      return;
     }
     releaseWakeLock();
     const phases = getCardioPhases(cardioTypeId);
@@ -1448,9 +1543,10 @@
     let training = 0, done = 0;
     for(let d = 1; d <= days; d++){
       const date = new Date(year, month, d, 12);
-      if(isTrainingDay(date)){
+      const dk = keyOf(date);
+      if(isTrainingDay(date) && !isSickDay(state, dk)){
         training++;
-        if(state.done[keyOf(date)]) done++;
+        if(state.done[dk]) done++;
       }
     }
     return { training: training, done: done };
@@ -1460,6 +1556,18 @@
     const wrap = $('globalBanners');
     if(!wrap) return;
     let html = '';
+    const selKey = keyOf(selected);
+    const recentSick = getRecentSickDates(state, selKey, 7);
+
+    if(recentSick.length > 0 && !isSickDay(state, selKey) && isTrainingDay(selected) && !isHeavyDayMode(state, selKey) && !state.deloadActive){
+      const sickListStr = recentSick.map(shortDateNo).join(', ');
+      html +=
+        '<div class="status-banner warn">' +
+          '<span><b>Etter sykdom (' + escHtml(sickListStr) + '):</b> Vurder roligere retur på -5 % så du ikke får tilbakefall.</span>' +
+          '<button class="mini-btn" id="bannerReturnHeavy" type="button">Bruk -5 % i dag</button>' +
+        '</div>';
+    }
+
     if(state.deloadActive){
       html += '<div class="status-banner warn"><span><b>Deload-uke aktiv:</b> Alle arbeidssett vises ~10 % lettere med 1 færre back-off-sett. Lagrede toppvekter og 2-økters-tellere er låst og trygge.</span><button class="mini-btn" id="bannerEndDeload" type="button">Avslutt</button></div>';
     } else {
@@ -1469,6 +1577,7 @@
       }
     }
     wrap.innerHTML = html;
+
     const endBtn = $('bannerEndDeload');
     if(endBtn){
       endBtn.addEventListener('click', function(){
@@ -1477,6 +1586,17 @@
         save();
         render();
         showToast('Deload avsluttet – ny 6-ukers byggeblokk startet!');
+      });
+    }
+
+    const retBtn = $('bannerReturnHeavy');
+    if(retBtn){
+      retBtn.addEventListener('click', function(){
+        state.dayMode[selKey] = 'heavy';
+        syncStepLoadingForDate(state, selKey);
+        save();
+        render();
+        showToast('Satte valgt dag til Tung/Rolig dag (-5 %) for trygg retur etter sykdom.');
       });
     }
   }
@@ -1492,11 +1612,14 @@
       const d = new Date(start);
       d.setDate(start.getDate() + i);
       const dk = keyOf(d);
+      const sick = isSickDay(state, dk);
+      const isTrain = isTrainingDay(d);
       const div = document.createElement('button');
       div.type = 'button';
-      div.className = 'mini-day ' + (isTrainingDay(d) ? 'train' : 'rest') + (dk === keyOf(selected) ? ' selected' : '') + (state.done[dk] ? ' done' : '');
-      div.innerHTML = '<b>' + DAY_SHORT[i] + '</b><span>' + d.getDate() + '/' + (d.getMonth() + 1) + '</span><span>' + (isTrainingDay(d) ? (state.done[dk] ? 'Fullført' : 'Økt') : 'Fri') + '</span>';
-      if(isTrainingDay(d) && state.done[dk]) doneCount++;
+      div.className = 'mini-day ' + (isTrain ? 'train' : 'rest') + (dk === keyOf(selected) ? ' selected' : '') + (state.done[dk] && !sick ? ' done' : '');
+      const statusText = sick ? 'Syk' : (isTrain ? (state.done[dk] ? 'Fullført' : 'Økt') : 'Fri');
+      div.innerHTML = '<b>' + DAY_SHORT[i] + '</b><span>' + d.getDate() + '/' + (d.getMonth() + 1) + '</span><span>' + statusText + '</span>';
+      if(isTrain && !sick && state.done[dk]) doneCount++;
       div.addEventListener('click', function(){
         selected = d;
         view = new Date(d.getFullYear(), d.getMonth(), 1, 12);
@@ -1527,14 +1650,16 @@
     for(let d = 1; d <= daysInMonth; d++){
       const date = new Date(year, month, d, 12);
       const dk = keyOf(date);
+      const sick = isSickDay(state, dk);
+      const isTrain = isTrainingDay(date);
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'day-cell ' + (isTrainingDay(date) ? 'train' : 'rest');
-      if(state.done[dk]) btn.classList.add('done');
+      btn.className = 'day-cell ' + (isTrain ? 'train' : 'rest');
+      if(state.done[dk] && !sick) btn.classList.add('done');
       if(dk === todayKey) btn.classList.add('today');
       if(dk === selKey) btn.classList.add('selected');
       const short = DAY_SHORT[(date.getDay() + 6) % 7];
-      const marker = isTrainingDay(date) ? (state.done[dk] ? 'FULLFØRT' : 'ØKT') : 'FRI';
+      const marker = sick ? 'SYK' : (isTrain ? (state.done[dk] ? 'FULLFØRT' : 'ØKT') : 'FRI');
       btn.innerHTML = '<span class="mini">' + short + '</span><span class="num">' + d + '</span><span class="marker">' + marker + '</span>';
       btn.addEventListener('click', function(){
         selected = date;
@@ -1579,19 +1704,30 @@
   function renderWorkout(){
     const date = selected;
     const dk = keyOf(date);
+    const isSick = isSickDay(state, dk);
+    if(isSick && state.done[dk]){
+      delete state.done[dk];
+      syncStepLoadingForDate(state, dk);
+      save();
+    }
+
     const plan = getWorkoutPlan(date, state);
     const isToday = dk === keyOf(new Date());
-    const done = !!state.done[dk];
+    const done = !!state.done[dk] && !isSick;
 
     $('selectedDayName').textContent = isToday ? 'DAGENS VALGTE DAG' : 'VALGT DAG';
     $('selectedDateTitle').textContent = dayLabel(date);
-    $('selectedDateSub').textContent = plan.type === 'training'
-      ? (done ? 'Økten er markert som fullført.' : 'Planlagt treningsdag (maks 2 timer).')
-      : 'Hviledag · fokus på søvn, mat og restitusjon.';
+    $('selectedDateSub').textContent = isSick
+      ? 'Markert som syk / uvel – full hvile for å unngå forverring.'
+      : (plan.type === 'training'
+        ? (done ? 'Økten er markert som fullført.' : 'Planlagt treningsdag (maks 2 timer).')
+        : 'Hviledag · fokus på søvn, mat og restitusjon.');
     $('planWeekTag').textContent = 'Planuke ' + planWeek(date) + ' · Årsuke ' + isoWeek(date);
-    $('dayTypeTag').textContent = plan.type === 'training'
-      ? (done ? 'Treningsdag · fullført' : 'Treningsdag')
-      : 'Hviledag';
+    $('dayTypeTag').textContent = isSick
+      ? 'Syk / Uvel'
+      : (plan.type === 'training'
+        ? (done ? 'Treningsdag · fullført' : 'Treningsdag')
+        : 'Hviledag');
     $('workoutTitle').textContent = plan.title;
     $('workoutMeta').textContent = dayLabel(date);
 
@@ -1603,18 +1739,33 @@
       toggle.classList.remove('hidden');
       controls.classList.remove('hidden');
       restCard.classList.remove('hidden');
-      toggle.textContent = done ? 'Angre fullført' : 'Fullfør økt';
+      toggle.disabled = isSick;
+      toggle.textContent = isSick ? 'Sykdomsdag' : (done ? 'Angre fullført' : 'Fullfør økt');
       toggle.onclick = function(){
-        if(state.done[dk]) delete state.done[dk];
-        else state.done[dk] = true;
-        save();
-        render();
+        if(isSickDay(state, dk)) return;
+        if(state.done[dk]){
+          delete state.done[dk];
+          syncStepLoadingForDate(state, dk);
+          save();
+          render();
+          showToast('Fullført-status fjernet – dagens Step Loading er tilbakestilt.');
+        } else {
+          state.done[dk] = true;
+          syncStepLoadingForDate(state, dk);
+          save();
+          render();
+          showToast('Økt satt som fullført – godkjente løft teller nå mot progresjon!');
+        }
       };
 
-      const isHeavy = !state.deloadActive && state.dayMode[dk] === 'heavy';
-      $('modeNormalBtn').className = 'seg-btn' + (!isHeavy ? ' active' : '');
+      const isHeavy = !isSick && !state.deloadActive && isHeavyDayMode(state, dk);
+      $('modeNormalBtn').className = 'seg-btn' + (!isHeavy && !isSick ? ' active' : '');
       $('modeHeavyBtn').className = 'seg-btn' + (isHeavy ? ' active warn-active' : '');
-      $('modeHeavyBtn').disabled = !!state.deloadActive;
+      $('modeHeavyBtn').disabled = !!state.deloadActive || isSick;
+      const sickBtn = $('modeSickBtn');
+      if(sickBtn){
+        sickBtn.className = 'seg-btn' + (isSick ? ' active warn-active' : '');
+      }
 
       const varRow = $('variantControlRow');
       if(plan.hasVariant){
@@ -1641,6 +1792,14 @@
       $('exerciseProgressPill').textContent = checkedCount + '/' + allIds.length + ' ferdig';
 
       let html = '';
+      if(isSick){
+        html +=
+          '<div class="status-banner warn">' +
+            '<span><b>Sykdomsvern aktiv:</b> Når du er syk bør du stå over treningen så du ikke blir verre. Økten teller ikke som gjennomført og påvirker ikke progresjonen din.</span>' +
+            '<button type="button" class="mini-btn" id="clearSickInlineBtn">Fjern sykdom</button>' +
+          '</div>';
+      }
+
       plan.blocks.forEach(function(b){
         if(b.kind === 'section'){
           html += '<div class="block-divider"><span>' + escHtml(b.label) + '</span><span>' + escHtml(b.meta) + '</span></div>';
@@ -1682,6 +1841,16 @@
       });
 
       $('workoutList').innerHTML = html;
+
+      if($('clearSickInlineBtn')){
+        $('clearSickInlineBtn').addEventListener('click', function(){
+          delete state.dayMode[dk];
+          syncStepLoadingForDate(state, dk);
+          save();
+          render();
+          showToast('Sykdomsmarkering fjernet.');
+        });
+      }
 
       $('workoutList').querySelectorAll('[data-check]').forEach(function(btn){
         btn.addEventListener('click', function(){
@@ -1752,8 +1921,18 @@
       return;
     }
 
+    const isSick = isSickDay(state, dk);
+    if(isSick){
+      sBox.innerHTML = '<p style="margin-top:8px;">Logging og progresjon er satt på pause på sykedagen slik at du kan fokusere på å bli frisk.</p>';
+      cBox.innerHTML = '';
+      accWrap.classList.add('hidden');
+      hist.innerHTML = '<div class="history">Status for ' + escHtml(dayLabel(date)) + ': Markert som Syk / Uvel (ikke talt som økt).</div>';
+      return;
+    }
+
     const isDeload = !!state.deloadActive;
-    const isHeavy = !isDeload && state.dayMode[dk] === 'heavy';
+    const isHeavy = !isDeload && isHeavyDayMode(state, dk);
+    const isDone = !!state.done[dk];
 
     let sHtml = '';
     plan.mainLifts.forEach(function(liftKey){
@@ -1766,29 +1945,44 @@
       const displayBase = isPromotedToday ? lift.lastPromotion.prevWeight : lift.weight;
       const effW = getEffectiveWeight(displayBase, lift.step, isDeload, isHeavy);
       const count = lift.approvedDates ? lift.approvedDates.length : 0;
-      const isApprovedToday = isPromotedToday || (lift.approvedDates && lift.approvedDates.indexOf(dk) !== -1);
+      const isApprovedLogged = !!curLog.approved;
+      const isCountedToday = isPromotedToday || (lift.approvedDates && lift.approvedDates.indexOf(dk) !== -1);
 
       const prevText = prevLog
         ? ('Forrige økt (' + shortDateNo(prevLog.date) + '): ' + displayKg(prevLog.kg) + ' kg × ' + prevLog.reps + (prevLog.deload ? ' (deload)' : (prevLog.approved ? ' ✓' : '')))
         : 'Ingen tidligere logg registrert.';
 
-      const plateauHtml = (!isDeload && lift.failStreak >= 2)
-        ? '<div class="status-banner danger" style="margin:6px 0 8px;"><span><b>Platå-tips:</b> 2 økter på rad uten økning på ' + escHtml(m.short) + '. Sjekk søvn/mat eller aktiver Deload-uke i ⚙️!</span></div>'
+      const plateauHtml = (!isDeload && !isHeavy && lift.failStreak >= 2)
+        ? '<div class="status-banner danger" style="margin:6px 0 8px;"><span><b>Platå-tips:</b> 2 fullførte økter på rad uten økning på ' + escHtml(m.short) + '. Sjekk søvn/mat eller aktiver Deload-uke i ⚙️!</span></div>'
         : '';
 
-      const actionButtonsHtml = isDeload
-        ? '<button type="button" class="primary" style="width:100%;" data-save-lift="' + liftKey + '" data-approved="0" data-deload="1">Lagre deload-økt (påvirker ikke teller)</button>'
-        : '<div class="log-actions">' +
-            '<button type="button" class="btn-approve' + (isApprovedToday ? ' is-saved' : '') + '" data-save-lift="' + liftKey + '" data-approved="1" data-deload="0">✓ Lagre &amp; godkjenn (rent)</button>' +
+      let actionButtonsHtml = '';
+      if(isDeload){
+        actionButtonsHtml = '<button type="button" class="primary" style="width:100%;" data-save-lift="' + liftKey + '" data-approved="0" data-deload="1">Lagre deload-økt (påvirker ikke teller)</button>';
+      } else if(isHeavy){
+        actionButtonsHtml = '<button type="button" style="width:100%;" data-save-lift="' + liftKey + '" data-approved="0" data-deload="0">Lagre tung-dag-økt (teller ikke mot økning)</button>';
+      } else {
+        actionButtonsHtml =
+          '<div class="log-actions">' +
+            '<button type="button" class="btn-approve' + (isApprovedLogged ? ' is-saved' : '') + '" data-save-lift="' + liftKey + '" data-approved="1" data-deload="0">✓ Godkjenn (teller når fullført)</button>' +
             '<button type="button" data-save-lift="' + liftKey + '" data-approved="0" data-deload="0">Lagre uten økning</button>' +
           '</div>';
+      }
+
+      const pillText = isDeload
+        ? ('Deload: ' + displayKg(effW) + ' kg')
+        : (isHeavy
+          ? ('Tung dag: ' + displayKg(effW) + ' kg')
+          : (isPromotedToday
+            ? ('2/2 fullført → Neste: ' + displayKg(lift.weight) + ' kg')
+            : ('Mål: ' + displayKg(effW) + ' kg · Steg ' + count + '/2' + (isApprovedLogged && !isCountedToday ? ' (venter på Fullfør)' : ''))));
 
       sHtml +=
         '<div class="log-block">' +
           '<div class="ex-title-row">' +
             '<b>' + escHtml(m.name) + '</b>' +
-            '<span class="pill ' + (isDeload ? 'warn' : (isApprovedToday ? 'good' : 'accent')) + '">' +
-              (isDeload ? ('Deload: ' + displayKg(effW) + ' kg') : (isPromotedToday ? ('2/2 → Økt til ' + displayKg(lift.weight) + ' kg') : ('Mål: ' + displayKg(effW) + ' kg · Steg ' + count + '/2'))) +
+            '<span class="pill ' + (isDeload || isHeavy ? 'warn' : (isCountedToday ? 'good' : 'accent')) + '">' +
+              escHtml(pillText) +
             '</span>' +
           '</div>' +
           '<div class="log-prev">' + escHtml(prevText) + '</div>' +
@@ -1854,7 +2048,6 @@
       });
     });
 
-    // Dedicated Treadmill / Cardio Logger
     const cType = plan.cardioTypeId;
     const cMeta = CARDIO_TYPES[cType];
     const cLogId = dk + '|' + cType;
@@ -1926,7 +2119,6 @@
       });
     }
 
-    // Collapsible Accessory Logger
     const accList = ACCESSORIES_BY_DAY[plan.day] || [];
     if(accList.length){
       accWrap.classList.remove('hidden');
@@ -1966,11 +2158,11 @@
       accWrap.classList.add('hidden');
     }
 
-    // Summary of today's saved logs
     const summaryParts = [];
     Object.values(state.liftLogs || {}).forEach(function(e){
       if(e && e.date === dk && LIFT_META[e.lift]){
-        summaryParts.push(LIFT_META[e.lift].short + ': ' + displayKg(e.kg) + ' kg × ' + e.reps + (e.deload ? ' (deload)' : (e.approved ? ' ✓' : '')));
+        const tag = e.deload ? ' (deload)' : (e.heavyDay ? ' (-5%)' : (e.approved ? (isDone ? ' ✓' : ' · venter på fullført') : ''));
+        summaryParts.push(LIFT_META[e.lift].short + ': ' + displayKg(e.kg) + ' kg × ' + e.reps + tag);
       }
     });
     Object.values(state.cardioLogs || {}).forEach(function(e){
@@ -1984,7 +2176,9 @@
   }
 
   function renderStats(){
-    const totalDone = Object.values(state.done || {}).filter(Boolean).length;
+    const totalDone = Object.keys(state.done || {}).filter(function(k){
+      return !!state.done[k] && !isSickDay(state, k);
+    }).length;
     const now = new Date();
     const mStats = getMonthStats(now.getFullYear(), now.getMonth());
     const mPct = mStats.training ? Math.round((mStats.done / mStats.training) * 100) : 0;
@@ -2154,18 +2348,27 @@
   function importData(file){
     const reader = new FileReader();
     reader.onload = function(){
+      let parsed = null;
       try {
-        const imported = migrateLegacyState(reader.result, null);
-        Object.keys(imported).forEach(function(k){ state[k] = imported[k]; });
-        save();
-        document.body.dataset.theme = state.theme || 'violet';
-        applyVideoState();
-        render();
-        closeSettings();
-        showToast('All data importert!');
+        parsed = JSON.parse(reader.result);
       } catch(e) {
-        alert('Kunne ikke lese backup-filen.');
+        showToast('Ugyldig JSON-fil – ingen data ble endret.');
+        return;
       }
+      const hasKnownKeys = parsed && typeof parsed === 'object' &&
+        (parsed.lifts || parsed.done || parsed.liftLogs || parsed.cardioLogs || parsed.logs);
+      if(!hasKnownKeys){
+        showToast('Filen mangler Styrkeplan-data – ingen data ble endret.');
+        return;
+      }
+      const imported = migrateLegacyState(parsed, null);
+      Object.keys(imported).forEach(function(k){ state[k] = imported[k]; });
+      save();
+      document.body.dataset.theme = state.theme || 'violet';
+      applyVideoState();
+      render();
+      closeSettings();
+      showToast('All data importert!');
     };
     reader.readAsText(file);
   }
@@ -2184,10 +2387,40 @@
       : Promise.resolve();
     Promise.all([p1, p2]).then(function(){
       try {
-        window.location.replace(window.location.pathname + '?r=' + Date.now());
+        window.location.replace(window.location.pathname);
       } catch(e) {
         window.location.reload();
       }
+    });
+  }
+
+  function ensureSickButtonInControls(){
+    const heavyBtn = $('modeHeavyBtn');
+    if(!heavyBtn || !heavyBtn.parentElement) return;
+    if(!$('modeSickBtn')){
+      const btn = document.createElement('button');
+      btn.id = 'modeSickBtn';
+      btn.type = 'button';
+      btn.className = 'seg-btn';
+      btn.textContent = 'Syk / Uvel';
+      heavyBtn.parentElement.appendChild(btn);
+    }
+  }
+
+  function ensureWorkoutJumpButton(){
+    const topActions = document.querySelector('.top-actions');
+    if(!topActions || $('workoutJumpBtn')) return;
+    const btn = document.createElement('button');
+    btn.id = 'workoutJumpBtn';
+    btn.type = 'button';
+    btn.className = 'icon-btn';
+    btn.title = 'Gå til økt';
+    btn.setAttribute('aria-label', 'Gå til økt');
+    btn.textContent = '🏋️';
+    topActions.insertBefore(btn, topActions.firstChild);
+    btn.addEventListener('click', function(){
+      const sec = $('workoutSection');
+      if(sec && sec.scrollIntoView) sec.scrollIntoView({ behavior: 'smooth' });
     });
   }
 
@@ -2206,6 +2439,9 @@
 
   function initApp(){
     try {
+      ensureWorkoutJumpButton();
+      ensureSickButtonInControls();
+
       $('prevMonth').addEventListener('click', function(){ view = new Date(view.getFullYear(), view.getMonth() - 1, 1, 12); renderCalendar(); });
       $('nextMonth').addEventListener('click', function(){ view = new Date(view.getFullYear(), view.getMonth() + 1, 1, 12); renderCalendar(); });
       $('todayBtn').addEventListener('click', function(){ selected = new Date(); view = new Date(selected.getFullYear(), selected.getMonth(), 1, 12); if(!cgTimer.running) cardioGuideOpen = false; render(); });
@@ -2218,16 +2454,37 @@
       $('modeNormalBtn').addEventListener('click', function(){
         const dk = keyOf(selected);
         delete state.dayMode[dk];
+        syncStepLoadingForDate(state, dk);
         save();
-        renderWorkout();
+        render();
       });
       $('modeHeavyBtn').addEventListener('click', function(){
-        if(state.deloadActive) return;
         const dk = keyOf(selected);
+        if(state.deloadActive || isSickDay(state, dk)) return;
         state.dayMode[dk] = 'heavy';
+        syncStepLoadingForDate(state, dk);
         save();
-        renderWorkout();
+        render();
       });
+      if($('modeSickBtn')){
+        $('modeSickBtn').addEventListener('click', function(){
+          const dk = keyOf(selected);
+          if(isSickDay(state, dk)){
+            delete state.dayMode[dk];
+            syncStepLoadingForDate(state, dk);
+            save();
+            render();
+            showToast('Syk / Uvel fjernet.');
+          } else {
+            state.dayMode[dk] = 'sick';
+            if(state.done[dk]) delete state.done[dk];
+            syncStepLoadingForDate(state, dk);
+            save();
+            render();
+            showToast('Dagen er satt til Syk / Uvel – ta vare på helsen og hvil.');
+          }
+        });
+      }
 
       $('variantABtn').addEventListener('click', function(){
         state.variantOverride[keyOf(selected)] = 'A';

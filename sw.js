@@ -1,6 +1,11 @@
-const CACHE = 'styrkeplan-v82';
+const CACHE = 'styrkeplan-v82-r2';
 const MEDIA_EXT = /\.(mp4|png|svg|jpg|jpeg|webp|ico|woff2?)$/i;
-const CORE_MEDIA = [
+const CORE_ASSETS = [
+  './',
+  './index.html?v=82',
+  './style.css?v=82',
+  './app.js?v=82',
+  './manifest.json?v=82',
   './icon-180.png?v=82',
   './icon-512.png?v=82',
   './icon.svg?v=82',
@@ -11,7 +16,7 @@ self.addEventListener('install', function(event){
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE).then(function(cache){
-      return Promise.all(CORE_MEDIA.map(function(url){
+      return Promise.all(CORE_ASSETS.map(function(url){
         return cache.add(url).catch(function(){ return null; });
       }));
     })
@@ -67,8 +72,8 @@ self.addEventListener('fetch', function(event){
         }
         return res;
       }).catch(function(){
-        return caches.match(req).then(function(hit){
-          return hit || caches.match('./index.html');
+        return caches.match(req, { ignoreSearch: true }).then(function(hit){
+          return hit || caches.match('./index.html?v=82');
         });
       })
     );
