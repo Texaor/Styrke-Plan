@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="apple-touch-icon" href="icon-180.png?v=82">
-  <link rel="icon" type="image/svg+xml" href="icon.svg?v=82">
+  <link rel="apple-touch-icon" href="icon-180.png?v=83">
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=83">
   <meta name="theme-color" content="#0b0f17">
   <title>Styrkeplan</title>
-  <link rel="manifest" href="manifest.json?v=82">
-  <link rel="stylesheet" href="style.css?v=82">
+  <link rel="manifest" href="manifest.json?v=83">
+  <link rel="stylesheet" href="style.css?v=83">
 </head>
 <body data-theme="violet">
   <div class="safe-top-bar" aria-hidden="true"></div>
   <div class="bg-wrap" aria-hidden="true">
     <video id="bgVideo" class="bg-video" autoplay muted loop playsinline preload="metadata">
-      <source src="bg-loop.mp4?v=82" type="video/mp4">
+      <source src="bg-loop.mp4?v=83" type="video/mp4">
     </video>
     <div class="bg-tint"></div>
     <div class="bg-vignette"></div>
@@ -26,10 +26,11 @@
     <header class="topbar">
       <div>
         <div class="eyebrow" id="todayLine"></div>
-        <h1>Styrkeplan <span class="version-badge">v8.2</span></h1>
+        <h1>Styrkeplan <span class="version-badge">v8.3</span></h1>
         <p id="weekLine"></p>
       </div>
       <div class="top-actions">
+        <button class="icon-btn" id="workoutJumpBtn" aria-label="Gå til økt" title="Gå til økt">🏋️</button>
         <button class="icon-btn" id="todayBtn" aria-label="Gå til i dag" title="I dag">⌂</button>
         <button class="icon-btn" id="statsJumpBtn" aria-label="Gå til statistikk" title="Statistikk">📈</button>
         <button class="icon-btn" id="settingsBtn" aria-label="Åpne innstillinger" title="Innstillinger">⚙️</button>
@@ -106,6 +107,7 @@
             <div class="seg-group" role="group" aria-label="Dagsform">
               <button class="seg-btn active" id="modeNormalBtn" type="button">Normal (100%)</button>
               <button class="seg-btn" id="modeHeavyBtn" type="button">Tung dag (-5%)</button>
+              <button class="seg-btn" id="modeSickBtn" type="button">Syk / Uvel</button>
             </div>
             <span class="pill good" id="exerciseProgressPill">0/0 ferdig</span>
           </div>
@@ -117,35 +119,6 @@
               <button class="seg-btn" id="variantBBtn" type="button">Uke B</button>
             </div>
           </div>
-
-          <div class="stopwatch-bar">
-            <div class="stopwatch-time" id="stopwatchDisplay">00:00 <small>/ 120m</small></div>
-            <div style="display:flex;gap:6px;">
-              <button class="mini-btn" id="swStartBtn" type="button">Start økt</button>
-              <button class="mini-btn" id="swResetBtn" type="button">Nullstill</button>
-            </div>
-          </div>
-        </div>
-
-        <div id="restTimerCard" class="timer-card hidden">
-          <div class="timer-top">
-            <div>
-              <div class="eyebrow">PAUSETIMER</div>
-              <div class="timer-display" id="restTimerDisplay">00:00</div>
-            </div>
-            <div style="display:flex;gap:6px;">
-              <button class="mini-btn" id="restPlusBtn" type="button">+15s</button>
-              <button class="mini-btn primary" id="restToggleBtn" type="button">Start</button>
-              <button class="mini-btn" id="restResetBtn" type="button">Nullstill</button>
-            </div>
-          </div>
-          <div class="timer-presets" id="restPresets">
-            <button type="button" data-rest="60">60s</button>
-            <button type="button" data-rest="90">90s</button>
-            <button type="button" data-rest="120">2:00</button>
-            <button type="button" data-rest="180">3:00</button>
-            <button type="button" data-rest="240">4:00</button>
-          </div>
         </div>
 
         <div id="workoutList"></div>
@@ -154,7 +127,7 @@
       <section class="card" id="loggerSection">
         <div class="eyebrow">TRENINGSLOGG &amp; PROGRESJON</div>
         <h3>Logg styrke &amp; tredemølle</h3>
-        <p>Step Loading øker kun etter 2 godkjente økter på samme vekt. Dobbeltlagring på samme dato teller aldri dobbelt.</p>
+        <p>Step Loading øker kun etter 2 godkjente og fullførte økter på samme vekt. Dobbeltlagring på samme dato teller aldri dobbelt.</p>
         <div id="strengthLogger"></div>
         <div id="cardioLogger"></div>
         <div id="accessoryWrap" class="hidden">
@@ -181,7 +154,7 @@
 
         <div class="stats-kpis" id="statsKpis"></div>
         <div class="e1rm-grid" id="e1rmGrid"></div>
-        <div class="e1rm-footnote hidden" id="e1rmFootnote">* Estimert fra nåværende målvekt frem til første økt er logget.</div>
+        <div class="e1rm-footnote" id="e1rmFootnote"></div>
 
         <select id="statsSelect" class="stats-select" aria-label="Velg øvelse eller løpetype"></select>
         <div class="chart-wrap" id="statsChartWrap"></div>
@@ -192,7 +165,7 @@
         <h3>Step Loading · Polarisert kondisjon · Maks 2t</h3>
         <p>Programmet kombinerer 2×/uke knebøyfrekvens, 1 tungt toppsett + 3 eksplosive back-off-sett og polarisert løping for maksimal styrke, VO2-maks og toppfart.</p>
         <div class="progression-rules">
-          <div><b>Step Loading (2 godkjente økter)</b><span>Mark/Knebøy +2,5 kg · Benk/Smal/Dips +1,25 kg</span></div>
+          <div><b>Step Loading (2 fullførte økter)</b><span>Mark/Knebøy +2,5 kg · Benk/Smal/Dips +1,25 kg</span></div>
           <div><b>Onsdag = Løping FØRST</b><span>4×4 eller Motbakkesprint på 100 % friske bein, så overkropp + legger</span></div>
           <div><b>Mandag &amp; Fredag</b><span>Styrke først → 5 min overgang → Terskel (man) / Sone 2 (fre)</span></div>
           <div><b>Deload (etter 6 bygguker)</b><span>Slå på i ⚙️: -10 % vekt &amp; 1 færre back-off-sett uten å miste teller</span></div>
@@ -207,16 +180,24 @@
     <div class="section-head">
       <div>
         <div class="eyebrow">INNSTILLINGER</div>
-        <h3>Vekter, utseende &amp; data</h3>
+        <h3>Kroppsvekt, vekter &amp; data</h3>
       </div>
       <button class="ghost" id="closeSettings" aria-label="Lukk innstillinger">✕</button>
     </div>
 
     <div class="settings-group">
-      <div class="eyebrow">TRENINGSMODUS</div>
+      <div class="eyebrow">TRENINGSMODUS &amp; KROPPSVEKT</div>
       <label class="switch-row" style="margin-top:8px;"><span>Deload-uke aktiv (-10 %, færre sett)</span><input type="checkbox" id="deloadToggle"></label>
-      <label class="switch-row" style="margin-top:8px;"><span>Timer-lyd (pip ved ferdig/faseskifte)</span><input type="checkbox" id="soundToggle"></label>
       <label class="switch-row" style="margin-top:8px;"><span>Loop-video i bakgrunn</span><input type="checkbox" id="videoToggle"></label>
+      <div class="settings-lift-row" style="margin-top:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <b>Kroppsvekt (kg)</b>
+            <small style="display:block;">Brukes til nøyaktig 1RM-beregning av Dips og Hangups.</small>
+          </div>
+          <input id="bodyweightInput" inputmode="decimal" style="width:92px;text-align:right;background:#0a101a;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px;font-size:16px;" value="78">
+        </div>
+      </div>
     </div>
 
     <div class="settings-group">
@@ -261,6 +242,6 @@
 
   <div id="toastMsg" class="toast-msg" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=82" defer></script>
+  <script src="app.js?v=83" defer></script>
 </body>
 </html>
