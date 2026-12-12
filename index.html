@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="apple-touch-icon" href="icon-180.png?v=83">
-  <link rel="icon" type="image/svg+xml" href="icon.svg?v=83">
+  <link rel="apple-touch-icon" href="icon-180.png?v=84">
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=84">
   <meta name="theme-color" content="#0b0f17">
   <title>Styrkeplan</title>
-  <link rel="manifest" href="manifest.json?v=83">
-  <link rel="stylesheet" href="style.css?v=83">
+  <link rel="manifest" href="manifest.json?v=84">
+  <link rel="stylesheet" href="style.css?v=84">
 </head>
 <body data-theme="violet">
   <div class="safe-top-bar" aria-hidden="true"></div>
   <div class="bg-wrap" aria-hidden="true">
     <video id="bgVideo" class="bg-video" autoplay muted loop playsinline preload="metadata">
-      <source src="bg-loop.mp4?v=83" type="video/mp4">
+      <source src="bg-loop.mp4?v=84" type="video/mp4">
     </video>
     <div class="bg-tint"></div>
     <div class="bg-vignette"></div>
@@ -26,7 +26,7 @@
     <header class="topbar">
       <div>
         <div class="eyebrow" id="todayLine"></div>
-        <h1>Styrkeplan <span class="version-badge">v8.3</span></h1>
+        <h1>Styrkeplan <span class="version-badge">v8.4</span></h1>
         <p id="weekLine"></p>
       </div>
       <div class="top-actions">
@@ -111,14 +111,6 @@
             </div>
             <span class="pill good" id="exerciseProgressPill">0/0 ferdig</span>
           </div>
-
-          <div class="control-row hidden" id="variantControlRow">
-            <small id="variantLabel" style="color:var(--muted);font-size:.78rem;">Løpevariant</small>
-            <div class="seg-group" role="group" aria-label="Uke A eller B">
-              <button class="seg-btn" id="variantABtn" type="button">Uke A</button>
-              <button class="seg-btn" id="variantBBtn" type="button">Uke B</button>
-            </div>
-          </div>
         </div>
 
         <div id="workoutList"></div>
@@ -162,13 +154,13 @@
 
       <section class="card progression-card">
         <div class="eyebrow">PROGRAMARKITEKTUR (EVIDENSBASERT)</div>
-        <h3>Step Loading · Polarisert kondisjon · Maks 2t</h3>
-        <p>Programmet kombinerer 2×/uke knebøyfrekvens, 1 tungt toppsett + 3 eksplosive back-off-sett og polarisert løping for maksimal styrke, VO2-maks og toppfart.</p>
+        <h3>Styrke først · Step Loading · Maks 2t</h3>
+        <p>Alle treningsdager kjører styrke først med fullt overskudd, kombinert med 2×/uke knebøyfrekvens, 1 tungt toppsett + 3 eksplosive back-off-sett og faste løpeøkter etterpå.</p>
         <div class="progression-rules">
           <div><b>Step Loading (2 fullførte økter)</b><span>Mark/Knebøy +2,5 kg · Benk/Smal/Dips +1,25 kg</span></div>
-          <div><b>Onsdag = Løping FØRST</b><span>4×4 eller Motbakkesprint på 100 % friske bein, så overkropp + legger</span></div>
-          <div><b>Mandag &amp; Fredag</b><span>Styrke først → 5 min overgang → Terskel (man) / Sone 2 (fre)</span></div>
-          <div><b>Deload (etter 6 bygguker)</b><span>Slå på i ⚙️: -10 % vekt &amp; 1 færre back-off-sett uten å miste teller</span></div>
+          <div><b>Mandag (Styrke + Terskel)</b><span>Markløft &amp; Smal benk først → 3×8 min terskel på mølle</span></div>
+          <div><b>Onsdag (Overkropp + 4×4)</b><span>Hangups, Dips &amp; Hantelpress først → 4×4 intervaller etterpå</span></div>
+          <div><b>Fredag (Knebøy/Benk + Sone 2)</b><span>Spenst, Knebøy &amp; Benk først → 45–50 min Sone 2 etterpå</span></div>
         </div>
         <p class="progression-note">Energitips (ISSN): Fyll på med 500 ml vann (+ litt salt) og 30–40 g raske karbohydrater (banan, rosiner eller sportsdrikk) i overgangen mellom styrke og tredemølle.</p>
       </section>
@@ -242,6 +234,6 @@
 
   <div id="toastMsg" class="toast-msg" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=83" defer></script>
+  <script src="app.js?v=84" defer></script>
 </body>
 </html>

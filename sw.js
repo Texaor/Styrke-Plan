@@ -1,15 +1,15 @@
-const CACHE = 'styrkeplan-v83';
+const CACHE = 'styrkeplan-v84';
 const MEDIA_EXT = /\.(mp4|png|svg|jpg|jpeg|webp|ico|woff2?)$/i;
 const CORE_ASSETS = [
   './',
-  './index.html?v=83',
-  './style.css?v=83',
-  './app.js?v=83',
-  './manifest.json?v=83',
-  './icon-180.png?v=83',
-  './icon-512.png?v=83',
-  './icon.svg?v=83',
-  './bg-loop.mp4?v=83'
+  './index.html?v=84',
+  './style.css?v=84',
+  './app.js?v=84',
+  './manifest.json?v=84',
+  './icon-180.png?v=84',
+  './icon-512.png?v=84',
+  './icon.svg?v=84',
+  './bg-loop.mp4?v=84'
 ];
 
 self.addEventListener('install', function(event){
@@ -73,7 +73,7 @@ self.addEventListener('fetch', function(event){
         return res;
       }).catch(function(){
         return caches.match(req, { ignoreSearch: true }).then(function(hit){
-          return hit || caches.match('./index.html?v=83');
+          return hit || caches.match('./index.html?v=84');
         });
       })
     );

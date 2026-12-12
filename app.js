@@ -1,4 +1,4 @@
-/* Styrkeplan v8.3 - Clean, Timer-Free, Precision 1RM PWA Engine */
+/* Styrkeplan v8.4 - Strength-First, Fixed-Schedule, Precision 1RM PWA Engine */
 (function(global){
   'use strict';
 
@@ -19,11 +19,9 @@
   };
 
   const CARDIO_TYPES = {
-    terskelA:       { id: 'terskelA',       label: 'Terskel A (22 min sammenhengende)', short: 'Terskel A' },
-    terskelB:       { id: 'terskelB',       label: 'Terskel B (3×8 min Norsk terskel)', short: 'Terskel B' },
-    intervaller4x4: { id: 'intervaller4x4', label: 'VO2-maks (NTNU 4×4)',               short: '4×4 Intervaller' },
-    toppfart:       { id: 'toppfart',       label: 'Toppfart (Motbakkesprint + 6×2m)',  short: 'Toppfart/Sprint' },
-    sone2:          { id: 'sone2',          label: 'Sone 2 Aerob Base (45–50 min)',     short: 'Sone 2' }
+    terskel:        { id: 'terskel',        label: 'Terskelløp (3×8 min Norsk terskel)', short: 'Terskelløp' },
+    intervaller4x4: { id: 'intervaller4x4', label: 'VO2-maks (NTNU 4×4)',                 short: '4×4 Intervaller' },
+    sone2:          { id: 'sone2',          label: 'Sone 2 Aerob Base (45–50 min)',       short: 'Sone 2' }
   };
 
   const ACCESSORIES_BY_DAY = {
@@ -78,7 +76,6 @@
       done: {},
       checks: {},
       dayMode: {},
-      variantOverride: {},
       lifts: makeDefaultLifts(),
       liftLogs: {},
       keyLogs: {},
@@ -200,11 +197,6 @@
     return mins + ':' + pad(secs) + '/km';
   }
 
-  /* Precision 1RM estimation:
-     - 1 rep: exact weight
-     - 2–5 reps: Brzycki formula w * 36 / (37 - r) — highly accurate for low-rep strength sets (1–5 reps)
-     - 6–10 reps: Average of Brzycki and Epley — avoids Epley's slight overestimation at 3–5 reps and Brzycki's divergence above 10 reps
-     - >10 reps: Epley formula w * (1 + r / 30) */
   function calcEstimated1RM(kg, reps){
     const w = toNum(kg);
     const r = parseInt(reps, 10);
@@ -223,9 +215,6 @@
     return Math.round(est * 10) / 10;
   }
 
-  /* Bodyweight-aware 1RM for weighted dips / weighted hangups:
-     Computes 1RM on total system load (bodyweight + external load) and subtracts bodyweight
-     so the returned value is the exact 1RM external load (+kg) you can lift! */
   function calcWeightedBw1RM(extraKg, reps, bodyweight){
     const ext = toNum(extraKg);
     const bw = toNum(bodyweight);
@@ -350,6 +339,13 @@
     return { weight: weight, step: step, approvedDates: approvedDates, failedDates: failedDates, failStreak: failStreak, lastPromotion: lastPromotion };
   }
 
+  function normalizeCardioTypeKey(rawType){
+    if(rawType === 'terskelA' || rawType === 'terskelB' || rawType === 'terskel') return 'terskel';
+    if(rawType === 'toppfart' || rawType === 'intervaller4x4') return 'intervaller4x4';
+    if(rawType === 'sone2') return 'sone2';
+    return rawType;
+  }
+
   function migrateLegacyState(rawV8, rawV6){
     const base = makeDefaultState();
     let parsedV8 = null;
@@ -363,10 +359,18 @@
       if(parsedV8.done && typeof parsedV8.done === 'object') base.done = Object.assign({}, parsedV8.done);
       if(parsedV8.checks && typeof parsedV8.checks === 'object') base.checks = Object.assign({}, parsedV8.checks);
       if(parsedV8.dayMode && typeof parsedV8.dayMode === 'object') base.dayMode = Object.assign({}, parsedV8.dayMode);
-      if(parsedV8.variantOverride && typeof parsedV8.variantOverride === 'object') base.variantOverride = Object.assign({}, parsedV8.variantOverride);
       if(parsedV8.liftLogs && typeof parsedV8.liftLogs === 'object') base.liftLogs = Object.assign({}, parsedV8.liftLogs);
       if(parsedV8.keyLogs && typeof parsedV8.keyLogs === 'object') base.keyLogs = Object.assign({}, parsedV8.keyLogs);
-      if(parsedV8.cardioLogs && typeof parsedV8.cardioLogs === 'object') base.cardioLogs = Object.assign({}, parsedV8.cardioLogs);
+      if(parsedV8.cardioLogs && typeof parsedV8.cardioLogs === 'object'){
+        Object.keys(parsedV8.cardioLogs).forEach(function(k){
+          const entry = parsedV8.cardioLogs[k];
+          if(!entry || typeof entry !== 'object') return;
+          const normType = normalizeCardioTypeKey(entry.type);
+          const datePart = entry.date || k.split('|')[0];
+          const newKey = datePart + '|' + normType;
+          base.cardioLogs[newKey] = Object.assign({}, entry, { type: normType, date: datePart });
+        });
+      }
       if(parsedV8.accessoryLogs && typeof parsedV8.accessoryLogs === 'object') base.accessoryLogs = Object.assign({}, parsedV8.accessoryLogs);
       if(['violet','azure','arcgold'].indexOf(parsedV8.theme) !== -1) base.theme = parsedV8.theme;
       if(typeof parsedV8.videoOn === 'boolean') base.videoOn = parsedV8.videoOn;
@@ -620,40 +624,23 @@
     return Object.keys(weeks).filter(function(w){ return weeks[w] >= 2; }).length;
   }
 
-  function getCardioVariantForDate(date, stateObj){
-    const dk = keyOf(date);
-    const override = stateObj.variantOverride && stateObj.variantOverride[dk];
-    if(override === 'A' || override === 'B') return override;
-    return (planWeek(date) % 2 === 1) ? 'A' : 'B';
-  }
-
   function getCardioPhases(cardioTypeId){
     const phases = [];
-    if(cardioTypeId === 'terskelA'){
-      phases.push({ name: 'Oppvarming (rolig jogg)', sec: 600, incline: '1 %', intensity: 'easy', tip: 'Rolig pust, myk i steget' });
-      phases.push({ name: 'Terskelfart (sammenhengende)', sec: 1320, incline: '1–2 %', intensity: 'hard', tip: 'Komfortabelt hard (85–88 % makspuls)' });
-      phases.push({ name: 'Nedtrapping (rolig)', sec: 420, incline: '1 %', intensity: 'easy', tip: 'Senk pulsen gradvis' });
-    } else if(cardioTypeId === 'terskelB'){
-      phases.push({ name: 'Oppvarming (rolig jogg)', sec: 600, incline: '1 %', intensity: 'easy', tip: 'Rolig start' });
+    if(cardioTypeId === 'terskel'){
+      phases.push({ name: 'Oppvarming (rolig jogg)', sec: 600, incline: '1 %', intensity: 'easy', tip: 'Rolig start, myk i steget' });
       for(let i = 1; i <= 3; i++){
-        phases.push({ name: 'Terskeldrag ' + i + '/3', sec: 480, incline: '1–2 %', intensity: 'hard', tip: 'Kontrollert terskelfart (~3–4 mmol/L)' });
+        phases.push({ name: 'Terskeldrag ' + i + '/3', sec: 480, incline: '1–2 %', intensity: 'hard', tip: 'Kontrollert terskelfart (~85–88 % makspuls)' });
         if(i < 3) phases.push({ name: 'Rolig pause ' + i + '/2', sec: 90, incline: '1 %', intensity: 'easy', tip: 'Rolig jogg eller rask gange' });
       }
-      phases.push({ name: 'Nedtrapping (rolig)', sec: 240, incline: '1 %', intensity: 'easy', tip: 'Rolig nedtrapping' });
+      phases.push({ name: 'Nedtrapping (rolig)', sec: 240, incline: '1 %', intensity: 'easy', tip: 'Senk pulsen gradvis' });
     } else if(cardioTypeId === 'intervaller4x4'){
-      phases.push({ name: 'Oppvarming (rolig jogg)', sec: 600, incline: '1 %', intensity: 'easy', tip: 'Varm opp bein og pust' });
+      phases.push({ name: 'Oppvarming (rolig jogg)', sec: 600, incline: '1 %', intensity: 'easy', tip: 'Varm opp bein og pust etter styrke' });
       phases.push({ name: 'Stigningsløp (4×15s)', sec: 240, incline: '1 %', intensity: 'hard', tip: '4×15 sek raskt, lett steg m/ 45 sek rolig gange mellom' });
       for(let d = 1; d <= 4; d++){
         phases.push({ name: '4×4 Drag ' + d + '/4', sec: 240, incline: '3–5 %', intensity: 'hard', tip: '85–95 % makspuls · tung pust siste 90 sek' });
         if(d < 4) phases.push({ name: 'Aktiv pause ' + d + '/3', sec: 180, incline: '1–2 %', intensity: 'easy', tip: 'Rolig gange/jogg (~70 % makspuls)' });
       }
       phases.push({ name: 'Nedtrapping (rolig)', sec: 420, incline: '1 %', intensity: 'easy', tip: 'Rolig nedjogg/gange' });
-    } else if(cardioTypeId === 'toppfart'){
-      phases.push({ name: 'Oppvarming + 3×15s strides', sec: 780, incline: '1 %', intensity: 'easy', tip: '10 min rolig jogg + 3×15 sek lette stigningsløp' });
-      phases.push({ name: '6×12s Motbakkesprint', sec: 400, incline: '8–10 %', intensity: 'sprint', tip: '12 sek MAKS fraspark · 65 sek full hvile på sidesteg mellom hver' });
-      phases.push({ name: 'Rolig overgangsjogg', sec: 180, incline: '1 %', intensity: 'easy', tip: 'Senk stigning til 1 % og rist løs beina' });
-      phases.push({ name: '6×2 min Raske fartsdrag', sec: 1170, incline: '1 %', intensity: 'hard', tip: '2 min raskere enn 4×4 · 90 sek rolig jogg/gange mellom' });
-      phases.push({ name: 'Nedtrapping (rolig)', sec: 300, incline: '1 %', intensity: 'easy', tip: 'Rolig nedtrapping' });
     } else {
       phases.push({ name: 'Sone 2 Langkjøring (45–50 min)', sec: 2880, incline: '1–2 %', intensity: 'easy', tip: 'Rent pratetempo (65–75 % makspuls) · aerob base' });
     }
@@ -663,7 +650,7 @@
   function buildCardioOutlineHtml(cardioTypeId){
     const phases = getCardioPhases(cardioTypeId);
     const rows = phases.map(function(p, idx){
-      const color = p.intensity === 'sprint' ? 'var(--danger)' : (p.intensity === 'hard' ? 'var(--warn)' : 'var(--good)');
+      const color = p.intensity === 'hard' ? 'var(--warn)' : 'var(--good)';
       return (
         '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:5px 0;' + (idx > 0 ? 'border-top:1px solid rgba(255,255,255,.06);' : '') + '">' +
           '<span><b style="color:' + color + ';">' + escHtml(p.name) + '</b><br><small style="color:var(--muted);font-size:.73rem;">' + escHtml(p.tip) + '</small></span>' +
@@ -762,12 +749,10 @@
 
   function getWorkoutPlan(date, stateObj){
     const day = date.getDay();
-    const week = planWeek(date);
     const dk = keyOf(date);
     const isSick = isSickDay(stateObj, dk);
     const isDeload = !isSick && !!stateObj.deloadActive;
     const isHeavyDay = !isSick && !isDeload && isHeavyDayMode(stateObj, dk);
-    const variant = getCardioVariantForDate(date, stateObj);
     const tagSuffix = isSick ? ' · SYK / HVIL' : (isDeload ? ' · DELOAD' : (isHeavyDay ? ' · TUNG DAG (-5%)' : ''));
 
     if(day === 1){
@@ -776,17 +761,11 @@
       const pauseSquatKg = roundToStep(effSquat * 0.725, 2.5);
       const pauseSquatSets = isDeload ? 2 : 3;
       const pausePlates = calcPlates(pauseSquatKg, 20);
-      const cardioTypeId = (variant === 'A') ? 'terskelA' : 'terskelB';
-      const cardioDesc = (variant === 'A')
-        ? '10 min rolig oppvarming (1 % incline) · 22 min sammenhengende terskelfart (1–2 % incline) · 7 min rolig nedtrapping.'
-        : '10 min rolig oppvarming (1 % incline) · 3 × 8 min terskeldrag (1–2 % incline) m/ 90 sek rolig jogg/gange · 4 min rolig nedtrapping.';
+      const cardioTypeId = 'terskel';
 
       return {
         type: 'training',
         day: 1,
-        hasVariant: true,
-        variant: variant,
-        variantLabels: { title: 'Mandag terskel', A: 'Uke A · 22m', B: 'Uke B · 3×8m' },
         cardioTypeId: cardioTypeId,
         title: 'Mandag · Styrke + Terskelløp (~106 min)' + tagSuffix,
         mainLifts: ['mark', 'smalbenk'],
@@ -826,7 +805,7 @@
                 id: 'ex_man_superset',
                 title: 'Supersett: Sittende lårcurl + Mage',
                 work: 'Sittende lårcurl 3×10–12 (2–3 sek kontrollert senk) + Mage (hengende beinhev / kabelcrunch / ab-wheel) 3×12–15',
-                note: 'Sittende lårcurl trener bakside lår i full strekk (Maeo et al.) og forebygger strekk ved rask løping.',
+                note: 'Sittende lårcurl trener bakside lår i full strekk og forebygger strekk ved løping.',
                 pause: '60–75 sek'
               }
             ]
@@ -839,13 +818,13 @@
           {
             kind: 'cardio',
             label: 'KARDIO · TERSKELLØP',
-            meta: variant === 'A' ? '39 min · Uke A' : '41 min · Uke B',
+            meta: '41 min',
             cardioTypeId: cardioTypeId,
             item: {
               id: 'ex_man_cardio',
               title: CARDIO_TYPES[cardioTypeId].label,
-              badge: 'Uke ' + variant,
-              work: cardioDesc,
+              badge: 'Fast økt',
+              work: '10 min rolig oppvarming (1 % incline) · 3 × 8 min terskeldrag (1–2 % incline) m/ 90 sek rolig jogg/gange · 4 min rolig nedtrapping.',
               platesHtml: buildCardioOutlineHtml(cardioTypeId),
               note: 'MÅL: «Komfortabelt hard» fart (ca. 85–88 % makspuls, rett under melkesyreterskel). Logg km/t og % incline – øk med +0,2–0,3 km/t når økten føles kontrollert.'
             }
@@ -855,69 +834,38 @@
     }
 
     if(day === 3){
-      const cardioTypeId = (variant === 'A') ? 'intervaller4x4' : 'toppfart';
-      const cardioDesc = (variant === 'A')
-        ? '10 min rolig oppvarming (1 %) · 4×15 sek stigningsløp (45 sek gange) · 4×4 min drag på 3–5 % incline (85–95 % makspuls) m/ 3 min aktiv pause · 7 min nedtrapping.'
-        : '10 min oppvarming (1 %) + 3×15 sek strides · 6×12 sek MAKS motbakkesprinter på 8–10 % incline (65 sek full hvile på sidesteg) · 3 min jogg · 6×2 min raske fartsdrag på 1 % incline (90 sek pause) · 5 min nedtrapping.';
-
-      const isWeightedHangups = (week % 2 === 0);
-      const hangupsItem = isWeightedHangups
-        ? {
-            id: 'ex_hangups',
-            title: 'Hangups / Chinups',
-            badge: 'Vektuke',
-            work: '4×3–5 med ekstra vekt',
-            note: 'Partallsuke: øk kun ekstravekt når alle 4 sett sitter rent med full rekkevidde.',
-            pause: '2,5–3 min'
-          }
-        : {
-            id: 'ex_hangups',
-            title: 'Hangups / Chinups',
-            badge: 'Repsuke',
-            work: '4 sett kroppsvekt (hold 1 rep i reserve)',
-            note: 'Oddetallsuke: jobb mot flere totale repetisjoner enn forrige repsuke med stram teknikk.',
-            pause: '2,5–3 min'
-          };
+      const cardioTypeId = 'intervaller4x4';
 
       return {
         type: 'training',
         day: 3,
-        hasVariant: true,
-        variant: variant,
-        variantLabels: { title: 'Onsdag mølle', A: 'Uke A · 4×4', B: 'Uke B · Sprint' },
         cardioTypeId: cardioTypeId,
-        title: 'Onsdag · Løping FØRST + Overkropp (~106 min)' + tagSuffix,
+        title: 'Onsdag · Overkropp + 4×4 Intervaller (~106 min)' + tagSuffix,
         mainLifts: ['dips'],
         keyNonStep: [
-          { id: 'hangups', name: 'Hangups (' + (isWeightedHangups ? 'Vektuke' : 'Repsuke') + ')', placeholderKg: isWeightedHangups ? '+kg' : '0' },
+          { id: 'hangups', name: 'Hangups / Chinups (4×4–6)', placeholderKg: '+kg / 0' },
           { id: 'hantelpress', name: 'Sittende hantelpress (3×6–8)', placeholderKg: '22' }
         ],
         blocks: [
           {
-            kind: 'cardio',
-            label: 'KARDIO FØRST · 100 % FRISKE BEIN',
-            meta: variant === 'A' ? '46 min · Uke A' : '47 min · Uke B',
-            cardioTypeId: cardioTypeId,
-            item: {
-              id: 'ex_ons_cardio',
-              title: CARDIO_TYPES[cardioTypeId].label,
-              badge: 'Uke ' + variant,
-              work: cardioDesc,
-              platesHtml: buildCardioOutlineHtml(cardioTypeId),
-              note: 'Løping FØRST gir maks sprint- og intervallkvalitet på friske bein, null interferens på overkropp, og tryggere legger.'
-            }
-          },
-          {
-            kind: 'transition',
-            title: 'OVERGANG (6 min · Påfyll & skulderaktivering)',
-            text: 'Drikk 500 ml vann/elektrolytter + 30–40 g raske karbohydrater. Bruk 2 min på skuldersirkler / band pull-aparts før overkroppsstyrke.'
-          },
-          {
             kind: 'section',
-            label: 'STYRKE ETTER LØPING',
+            label: 'STYRKE FØRST · OVERKROPP',
             meta: '~54 min',
             items: [
-              hangupsItem,
+              {
+                id: 'ex_ons_warmup',
+                title: '0. Oppvarming overkropp (5 min)',
+                work: 'Skuldersirkler, band pull-aparts / lette pushups og 1–2 lette oppvarmingssett.',
+                note: 'Fullt fokus og maks styrke på overkropp før løping.'
+              },
+              {
+                id: 'ex_hangups',
+                title: 'Hangups / Chinups',
+                badge: 'Dobbel progresjon',
+                work: '4×4–6 (med ekstra vekt eller kroppsvekt, hold 1 rep i reserve)',
+                note: 'Øk vekt (eller totalt antall reps på kroppsvekt) når alle 4 sett sitter rent med full rekkevidde.',
+                pause: '2,5–3 min'
+              },
               makeMainLiftBlock('dips', stateObj, dk, isDeload, isHeavyDay, isSick),
               {
                 id: 'ex_hantelpress',
@@ -937,11 +885,30 @@
               {
                 id: 'ex_ons_superset_b',
                 title: 'Supersett B – Skulderhelse & Løpelegger',
-                work: 'Facepulls 3×15 + Stående tåhev 3×10–12 (tungt, 2 sek full stopp i bunn) + Tibialis-hev mot vegg 2×15–20',
-                note: 'Alltid ETTER løping: bygger akillesstivhet for bedre fraspark og forebygger beinhinnebetennelse.',
+                work: 'Facepulls 3×15 + Stående tåhev 3×10–12 (2 sek full stopp i bunn) + Tibialis-hev mot vegg 2×15–20',
+                note: 'Styrker akilles og legger for bedre fraspark og forebygger beinhinnebetennelse.',
                 pause: '60 sek'
               }
             ]
+          },
+          {
+            kind: 'transition',
+            title: 'OVERGANG (5 min · Påfyll & skobytte)',
+            text: 'Drikk 500 ml vann/elektrolytter + 30–40 g raske karbohydrater før du går på mølla.'
+          },
+          {
+            kind: 'cardio',
+            label: 'KARDIO · VO2-MAKS (NTNU 4×4)',
+            meta: '46 min',
+            cardioTypeId: cardioTypeId,
+            item: {
+              id: 'ex_ons_cardio',
+              title: CARDIO_TYPES[cardioTypeId].label,
+              badge: 'Fast økt',
+              work: '10 min rolig oppvarming (1 %) · 4×15 sek stigningsløp (45 sek gange) · 4×4 min drag på 3–5 % incline (85–95 % makspuls) m/ 3 min aktiv pause · 7 min nedtrapping.',
+              platesHtml: buildCardioOutlineHtml(cardioTypeId),
+              note: 'Fast 4×4-økt hver onsdag etter styrke – enkelt å måle fremgang i fart (km/t) over tid.'
+            }
           }
         ]
       };
@@ -952,8 +919,6 @@
       return {
         type: 'training',
         day: 5,
-        hasVariant: false,
-        variant: 'A',
         cardioTypeId: cardioTypeId,
         title: 'Fredag · Spenst + Styrke + Sone 2 (~110 min)' + tagSuffix,
         mainLifts: ['kneboy', 'benk'],
@@ -968,7 +933,7 @@
                 id: 'ex_fre_plyo',
                 title: '0. Oppvarming & Eksplosivitet (8 min)',
                 work: 'Dynamisk hofte/ankel + 3×4 Box Jumps eller Stille lengdehopp (100 % eksplosiv innsats per hopp)',
-                note: 'Trener kraftutviklingshastighet (RFD) for akselerasjon og aktiverer nervesystemet før knebøy (PAP).',
+                note: 'Trener kraftutviklingshastighet (RFD) for akselerasjon og aktiverer nervesystemet før knebøy.',
                 pause: '75–90 sek'
               },
               makeMainLiftBlock('kneboy', stateObj, dk, isDeload, isHeavyDay, isSick),
@@ -1002,7 +967,7 @@
             item: {
               id: 'ex_fre_cardio',
               title: CARDIO_TYPES.sone2.label,
-              badge: 'Sone 2',
+              badge: 'Fast økt',
               work: '45–50 min sammenhengende rolig jogg på 1–2 % incline.',
               platesHtml: buildCardioOutlineHtml(cardioTypeId),
               note: 'MÅL: Rent pratetempo (65–75 % makspuls). Bygger kapillærer, mitokondrier og skyller gjennom tunge bein etter knebøy. IKKE jag fart!'
@@ -1015,7 +980,6 @@
     return {
       type: 'rest',
       day: day,
-      hasVariant: false,
       title: 'Hviledag',
       mainLifts: [],
       keyNonStep: [],
@@ -1425,18 +1389,6 @@
       $('modeHeavyBtn').disabled = !!state.deloadActive || isSick;
       $('modeSickBtn').className = 'seg-btn' + (isSick ? ' active warn-active' : '');
 
-      const varRow = $('variantControlRow');
-      if(plan.hasVariant){
-        varRow.classList.remove('hidden');
-        $('variantLabel').textContent = plan.variantLabels.title;
-        $('variantABtn').textContent = plan.variantLabels.A;
-        $('variantBBtn').textContent = plan.variantLabels.B;
-        $('variantABtn').className = 'seg-btn' + (plan.variant === 'A' ? ' active' : '');
-        $('variantBBtn').className = 'seg-btn' + (plan.variant === 'B' ? ' active' : '');
-      } else {
-        varRow.classList.add('hidden');
-      }
-
       const checkedMap = state.checks[dk] || {};
       const allIds = [];
       plan.blocks.forEach(function(b){
@@ -1545,7 +1497,6 @@
       const isApprovedLogged = !!curLog.approved;
       const isCountedToday = isPromotedToday || (lift.approvedDates && lift.approvedDates.indexOf(dk) !== -1);
 
-      // Pre-fill inputs with today's target weight & reps if not yet logged
       const inputKgVal = (curLog.kg != null && curLog.kg !== '') ? curLog.kg : String(effW);
       const inputRpVal = (curLog.reps != null && curLog.reps !== '') ? curLog.reps : String(m.topReps);
 
@@ -1610,7 +1561,7 @@
           '<div class="log-prev">' + escHtml(prevText) + '</div>' +
           '<div class="acc-row-inputs">' +
             '<input id="key_kg_' + item.id + '" inputmode="decimal" placeholder="' + escHtml(item.placeholderKg || 'kg') + '" value="' + escHtml(cur.kg || '') + '">' +
-            '<input id="key_rp_' + item.id + '" inputmode="text" placeholder="reps (f.eks. 8,8,7)" value="' + escHtml(cur.reps || '') + '">' +
+            '<input id="key_rp_' + item.id + '" inputmode="text" placeholder="reps (f.eks. 6,6,5,5)" value="' + escHtml(cur.reps || '') + '">' +
             '<button type="button" class="ghost" data-save-key="' + item.id + '">Lagre</button>' +
           '</div>' +
         '</div>';
@@ -2079,17 +2030,6 @@
         }
       });
 
-      $('variantABtn').addEventListener('click', function(){
-        state.variantOverride[keyOf(selected)] = 'A';
-        save();
-        renderWorkout();
-      });
-      $('variantBBtn').addEventListener('click', function(){
-        state.variantOverride[keyOf(selected)] = 'B';
-        save();
-        renderWorkout();
-      });
-
       $('toggleAccessoryBtn').addEventListener('click', function(){
         accOpen = !accOpen;
         $('accessoryLogger').classList.toggle('hidden', !accOpen);
@@ -2133,12 +2073,12 @@
       render();
 
       if('serviceWorker' in navigator){
-        navigator.serviceWorker.register('./sw.js?v=83').then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=84').then(function(reg){
           if(reg && reg.update) reg.update();
         }).catch(function(){});
       }
     } catch(err){
-      console.error('Styrkeplan v8.3 init error:', err);
+      console.error('Styrkeplan v8.4 init error:', err);
       const line = $('weekLine');
       if(line) line.textContent = 'Feil ved oppstart: ' + (err && err.message ? err.message : String(err));
     }
