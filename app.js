@@ -1,4 +1,4 @@
-/* Styrkeplan v8.4 - Strength-First, Fixed-Schedule, Precision 1RM PWA Engine */
+/* Styrkeplan v8.5 - Strength-First, Fixed-Schedule, Precision 1RM PWA Engine */
 (function(global){
   'use strict';
 
@@ -18,6 +18,11 @@
     dips:     { name: 'Dips med vekt',         short: 'Dips',       defaultWeight: 10,   defaultStep: 1.25, barbell: false, topReps: 5, workSets: 4,                                      pause: '2,5 min' }
   };
 
+  const KEY_LIFT_META = {
+    hangups:     { short: 'Hangups',     name: 'Hangups / Chinups', bwAware: true },
+    hantelpress: { short: 'Skulderpress', name: 'Skulderpress',      bwAware: false }
+  };
+
   const CARDIO_TYPES = {
     terskel:        { id: 'terskel',        label: 'Terskelløp (3×8 min Norsk terskel)', short: 'Terskelløp' },
     intervaller4x4: { id: 'intervaller4x4', label: 'VO2-maks (NTNU 4×4)',                 short: '4×4 Intervaller' },
@@ -29,20 +34,17 @@
       { id: 'pause_kneboy', name: 'Pause-knebøy (3×4)' },
       { id: 'roing',        name: 'Bryststøttet roing (4×8–10)' },
       { id: 'larcurl',      name: 'Sittende lårcurl (3×10–12)' },
-      { id: 'mage_man',     name: 'Mage / Kjerne (3×12–15)' }
+      { id: 'mage_man',     name: 'Mage / Hengende beinhev (3×12–15)' }
     ],
     3: [
-      { id: 'biceps',       name: 'Bicepscurl (3×8–10)' },
-      { id: 'triceps_oh',   name: 'Overhead triceps (3×10–12)' },
-      { id: 'facepulls',    name: 'Facepulls (3×15)' },
-      { id: 'tahev',        name: 'Stående tåhev m/ 2s stopp (3×10–12)' },
-      { id: 'tibialis',     name: 'Tibialis-hev (2×15–20)' }
+      { id: 'biceps',          name: 'Bicepscurl (3×8–10)' },
+      { id: 'triceps_oh',      name: 'Overhead triceps (3×10–12)' },
+      { id: 'facepulls',       name: 'Facepulls (3×15)' },
+      { id: 'strake_nedtrekk', name: 'Strake nedtrekk i kabel (3×10–12)' }
     ],
     5: [
-      { id: 'plyo',         name: 'Box Jumps / Lengdehopp (3×4)' },
-      { id: 'bulgarske',    name: 'Bulgarske utfall (3×8–10/bein)' },
-      { id: 'rygghev',      name: 'Rygghev / 45° hofte (3×12)' },
-      { id: 'mage_fre',     name: 'Mage / Kjerne (3×12–15)' }
+      { id: 'bulgarske', name: 'Bulgarske utfall (3×8–10/bein)' },
+      { id: 'mage_fre',  name: 'Mage / Ab-wheel (3×12–15)' }
     ]
   };
 
@@ -51,6 +53,18 @@
   function toNum(v){
     if(v === null || v === undefined || v === '') return NaN;
     return parseFloat(String(v).trim().replace(',', '.'));
+  }
+
+  /* Extracts the highest valid rep count from formats like "6", "6,6,5,5", or "8 7 6" */
+  function parseBestReps(repsVal){
+    if(repsVal === null || repsVal === undefined) return 0;
+    const tokens = String(repsVal).trim().split(/[,;/\s]+/);
+    let best = 0;
+    for(let i = 0; i < tokens.length; i++){
+      const n = parseInt(tokens[i], 10);
+      if(isFinite(n) && n > best) best = n;
+    }
+    return best;
   }
 
   function makeDefaultLifts(){
@@ -107,6 +121,12 @@
     if(!isFinite(num)) return '–';
     const r = Math.round(num * 1000) / 1000;
     return Number.isInteger(r) ? String(r) : String(r).replace('.', ',');
+  }
+
+  function formatAddedKg(n){
+    const num = toNum(n);
+    if(!isFinite(num) || num <= 0) return 'kroppsvekt';
+    return '+' + displayKg(num) + ' kg';
   }
 
   function escHtml(str){
@@ -197,6 +217,11 @@
     return mins + ':' + pad(secs) + '/km';
   }
 
+  /* Precision 1RM estimation:
+     - 1 rep: exact weight
+     - 2–5 reps: Brzycki formula w * 36 / (37 - r)
+     - 6–10 reps: Average of Brzycki and Epley
+     - >10 reps: Epley formula w * (1 + r / 30) */
   function calcEstimated1RM(kg, reps){
     const w = toNum(kg);
     const r = parseInt(reps, 10);
@@ -215,15 +240,18 @@
     return Math.round(est * 10) / 10;
   }
 
+  /* Bodyweight-aware 1RM for weighted dips and hangups:
+     Computes 1RM on total system load (bodyweight + external load) and subtracts bodyweight */
   function calcWeightedBw1RM(extraKg, reps, bodyweight){
-    const ext = toNum(extraKg);
+    const parsedExt = toNum(extraKg);
+    const ext = isFinite(parsedExt) ? Math.max(0, parsedExt) : 0;
     const bw = toNum(bodyweight);
     const r = parseInt(reps, 10);
-    if(!isFinite(ext) || !isFinite(r) || r <= 0) return 0;
+    if(!isFinite(r) || r <= 0) return 0;
     if(!isFinite(bw) || bw <= 0){
       return ext > 0 ? calcEstimated1RM(ext, r) : 0;
     }
-    const totalLoad = bw + Math.max(0, ext);
+    const totalLoad = bw + ext;
     const total1RM = calcEstimated1RM(totalLoad, r);
     const maxExtra = total1RM - bw;
     return Math.round(maxExtra * 10) / 10;
@@ -262,7 +290,8 @@
 
   function calcWarmups(topKg, liftKey){
     const top = toNum(topKg);
-    if(!isFinite(top) || top <= 40) return [{ kg: 20, reps: 8 }];
+    if(!isFinite(top) || top < 22.5) return [];
+    if(top <= 40) return [{ kg: 20, reps: 8 }];
     let raw = [];
     if(liftKey === 'mark'){
       raw = [
@@ -434,7 +463,7 @@
     const log = stateObj.liftLogs && stateObj.liftLogs[dateKey + '|' + liftKey];
     const isSick = isSickDay(stateObj, dateKey);
     const isDeload = !!(log && log.deload);
-    const isHeavy = !!(log && log.heavyDay);
+    const isHeavy = !!(log && log.heavyDay) || isHeavyDayMode(stateObj, dateKey);
     const wantsApproval = !!(log && log.approved && !isSick && !isDeload && !isHeavy && sessionCompleted);
 
     if(wantsApproval){
@@ -482,7 +511,8 @@
         lift.approvedDates = lift.approvedDates.filter(function(d){ return d !== dateKey; });
       }
 
-      if(log && !isSick && !isDeload && sessionCompleted && !log.approved){
+      // Guard: sick, deload, and heavy (-5%) days NEVER count as failed plateau sessions
+      if(log && !isSick && !isDeload && !isHeavy && sessionCompleted && !log.approved){
         if(lift.failedDates.indexOf(dateKey) === -1){
           lift.failedDates.push(dateKey);
           lift.failedDates.sort();
@@ -543,7 +573,7 @@
       };
     }
 
-    if(isHeavy && approved){
+    if(isHeavy){
       stateObj.liftLogs[logId] = {
         kg: kgClean,
         reps: repsClean,
@@ -558,7 +588,7 @@
       return {
         status: 'heavy-no-step',
         newWeight: lift.weight,
-        message: LIFT_META[liftKey].short + ': Lagret på Tung dag (-5 %). Tung dag teller ikke mot vektøkning.'
+        message: LIFT_META[liftKey].short + ': Lagret på Tung dag (-5 %). Påvirker ikke stegteller eller platåvarsel.'
       };
     }
 
@@ -569,7 +599,7 @@
       lift: liftKey,
       approved: !!approved,
       deload: false,
-      heavyDay: isHeavy,
+      heavyDay: false,
       ts: Date.now()
     };
 
@@ -662,6 +692,7 @@
   }
 
   function formatWarmupText(warmups){
+    if(!warmups || !warmups.length) return '';
     return warmups.map(function(w){ return displayKg(w.kg) + '×' + w.reps; }).join(' · ');
   }
 
@@ -682,7 +713,7 @@
       badge = 'DELOAD -10%';
       badgeClass = 'warn';
     } else if(isPromotedToday){
-      badge = '✓ 2/2 → Neste: ' + displayKg(lift.weight) + ' kg';
+      badge = '✓ 2/2 → Neste: ' + (liftKey === 'dips' ? formatAddedKg(lift.weight) : displayKg(lift.weight) + ' kg');
       badgeClass = 'good';
     } else if(isHeavyDay){
       badge = 'TUNG DAG -5%';
@@ -691,21 +722,24 @@
 
     if(liftKey === 'dips'){
       const setsCount = isDeload ? 3 : m.workSets;
+      const dipsWorkStr = effTop > 0
+        ? (setsCount + '×' + m.topReps + ' med +' + displayKg(effTop) + ' kg')
+        : (setsCount + '×' + m.topReps + ' kroppsvekt');
       return {
         id: 'ex_' + liftKey,
         liftKey: liftKey,
         title: m.name,
         badge: badge,
         badgeClass: badgeClass,
-        warmup: '1×6 kroppsvekt',
-        work: setsCount + '×' + m.topReps + ' med +' + displayKg(effTop) + ' kg',
+        warmup: effTop > 0 ? '1×6 kroppsvekt' : '',
+        work: dipsWorkStr,
         platesHtml: '',
         note: isSick
           ? 'Sykdomsdag: hopp over økten og prioriter hvile. Vekt og steg (' + approvedCount + '/2) holdes trygt.'
           : (isDeload
-            ? 'Deload: ca. 10 % lettere ekstravekt og 1 færre arbeidssett. Lagret toppvekt (+' + displayKg(lift.weight) + ' kg) beholdes.'
+            ? 'Deload: ca. 10 % lettere ekstravekt og 1 færre arbeidssett. Lagret toppvekt (' + formatAddedKg(lift.weight) + ') beholdes.'
             : (isPromotedToday
-              ? 'Økt 2/2 fullført i dag! Neste onsdag øker Dips til +' + displayKg(lift.weight) + ' kg.'
+              ? 'Økt 2/2 fullført i dag! Neste onsdag øker Dips til ' + formatAddedKg(lift.weight) + '.'
               : 'Step Loading: +' + displayKg(lift.step) + ' kg etter 2 fullførte og godkjente økter. Status: ' + approvedCount + '/2.')),
         pause: m.pause
       };
@@ -767,28 +801,22 @@
         type: 'training',
         day: 1,
         cardioTypeId: cardioTypeId,
-        title: 'Mandag · Styrke + Terskelløp (~106 min)' + tagSuffix,
+        title: 'Mandag · Styrke + Terskelløp (~100 min)' + tagSuffix,
         mainLifts: ['mark', 'smalbenk'],
         keyNonStep: [],
         blocks: [
           {
             kind: 'section',
             label: 'STYRKE FØRST',
-            meta: '~60 min',
+            meta: '~54 min',
             items: [
-              {
-                id: 'ex_man_warmup',
-                title: '0. Dynamisk oppvarming (6 min)',
-                work: 'Hofteåpning, ankelmobilitet, skuldersirkler og 2 lette oppvarmingsrunder med stang.',
-                note: 'Ingen mage/rygghev før tunge drag – spar buktrykket og korsryggen.'
-              },
               makeMainLiftBlock('mark', stateObj, dk, isDeload, isHeavyDay, isSick),
               makeMainLiftBlock('smalbenk', stateObj, dk, isDeload, isHeavyDay, isSick),
               {
                 id: 'ex_pause_kneboy',
                 title: 'Pause-knebøy (teknikk & fart)',
                 badge: '72,5 % av Knebøy',
-                warmup: '1×5 lett (40–50 kg)',
+                warmup: pauseSquatKg >= 50 ? '1×5 lett (40–50 kg)' : '',
                 work: pauseSquatSets + '×4 på ' + displayKg(pauseSquatKg) + ' kg · 2 sek full kontrollert stopp i bunn uten sprett, eksplosivt rett opp',
                 platesHtml: '<b>Skiver (20 kg stang):</b> ' + displayKg(pauseSquatKg) + ' kg → ' + escHtml(pausePlates.text),
                 note: 'Skalerer automatisk med knebøy-toppsettet ditt for 2×/uke knebøyfrekvens uten å brenne ut beina til onsdag.',
@@ -804,8 +832,8 @@
               {
                 id: 'ex_man_superset',
                 title: 'Supersett: Sittende lårcurl + Mage',
-                work: 'Sittende lårcurl 3×10–12 (2–3 sek kontrollert senk) + Mage (hengende beinhev / kabelcrunch / ab-wheel) 3×12–15',
-                note: 'Sittende lårcurl trener bakside lår i full strekk og forebygger strekk ved løping.',
+                work: 'Sittende lårcurl 3×10–12 (2–3 sek kontrollert senk) + Mage (hengende beinhev, knehev eller kabelcrunch) 3×12–15',
+                note: 'Sittende lårcurl trener bakside lår i full strekk, mens hengende beinhev gir sterk kompresjon og kjerne.',
                 pause: '60–75 sek'
               }
             ]
@@ -840,53 +868,48 @@
         type: 'training',
         day: 3,
         cardioTypeId: cardioTypeId,
-        title: 'Onsdag · Overkropp + 4×4 Intervaller (~106 min)' + tagSuffix,
+        title: 'Onsdag · Overkropp + 4×4 Intervaller (~100 min)' + tagSuffix,
         mainLifts: ['dips'],
         keyNonStep: [
-          { id: 'hangups', name: 'Hangups / Chinups (4×4–6)', placeholderKg: '+kg / 0' },
-          { id: 'hantelpress', name: 'Sittende hantelpress (3×6–8)', placeholderKg: '22' }
+          { id: 'hangups', name: 'Hangups / Chinups (4×4–6)', placeholderKg: '+kg (0 = kroppsvekt)' },
+          { id: 'hantelpress', name: 'Skulderpress (3×6–8)', placeholderKg: '22' }
         ],
         blocks: [
           {
             kind: 'section',
             label: 'STYRKE FØRST · OVERKROPP',
-            meta: '~54 min',
+            meta: '~49 min',
             items: [
-              {
-                id: 'ex_ons_warmup',
-                title: '0. Oppvarming overkropp (5 min)',
-                work: 'Skuldersirkler, band pull-aparts / lette pushups og 1–2 lette oppvarmingssett.',
-                note: 'Fullt fokus og maks styrke på overkropp før løping.'
-              },
               {
                 id: 'ex_hangups',
                 title: 'Hangups / Chinups',
                 badge: 'Dobbel progresjon',
+                warmup: '1×4–5 lette / halve reps',
                 work: '4×4–6 (med ekstra vekt eller kroppsvekt, hold 1 rep i reserve)',
-                note: 'Øk vekt (eller totalt antall reps på kroppsvekt) når alle 4 sett sitter rent med full rekkevidde.',
+                note: 'Øk vekt (eller totalt antall reps på kroppsvekt) når alle 4 sett sitter rent med full rekkevidde. Logges med 1RM inkl. kroppsvekt.',
                 pause: '2,5–3 min'
               },
               makeMainLiftBlock('dips', stateObj, dk, isDeload, isHeavyDay, isSick),
               {
                 id: 'ex_hantelpress',
-                title: 'Sittende hantelpress',
+                title: 'Skulderpress (manualer eller stang)',
                 warmup: '1×8 lett',
-                work: '3×6–8 (start 22 kg per manual)',
-                note: 'Dobbel progresjon: hold samme vekt til 3×8 er solide før du går opp til neste manualpar.',
+                work: '3×6–8 (sittende manualer, start 22 kg per manual, eller stående stang)',
+                note: 'Dobbel progresjon: hold samme vekt til 3×8 er solide før du går opp. Bygger sterk press over hodet.',
                 pause: '2 min'
               },
               {
                 id: 'ex_ons_superset_a',
                 title: 'Supersett A – Armer',
-                work: 'Bicepscurl (stang/manual) 3×8–10 + Overhead triceps-ekstensjon (kabel/manual) 3×10–12',
-                note: 'Overhead triceps treffer triceps’ lange hode i full strekk for bedre armvekst og lockout.',
+                work: 'Bicepscurl (stang/manual, kontrollert helt ned) 3×8–10 + Overhead triceps-ekstensjon (kabel/manual) 3×10–12',
+                note: 'Kontrollert full utstrekk i bicepscurl styrker albue og sener, og overhead triceps treffer triceps’ lange hode.',
                 pause: '75 sek'
               },
               {
                 id: 'ex_ons_superset_b',
-                title: 'Supersett B – Skulderhelse & Løpelegger',
-                work: 'Facepulls 3×15 + Stående tåhev 3×10–12 (2 sek full stopp i bunn) + Tibialis-hev mot vegg 2×15–20',
-                note: 'Styrker akilles og legger for bedre fraspark og forebygger beinhinnebetennelse.',
+                title: 'Supersett B – Skulderhelse & Lats',
+                work: 'Facepulls 3×15 + Strake nedtrekk i kabel (Straight-Arm Pulldown) 3×10–12',
+                note: 'Kjøres i samme kabelstativ. Styrker bakside skulder og strak-arm-trekkstyrke i lats.',
                 pause: '60 sek'
               }
             ]
@@ -920,36 +943,29 @@
         type: 'training',
         day: 5,
         cardioTypeId: cardioTypeId,
-        title: 'Fredag · Spenst + Styrke + Sone 2 (~110 min)' + tagSuffix,
+        title: 'Fredag · Styrke + Sone 2 (~100 min)' + tagSuffix,
         mainLifts: ['kneboy', 'benk'],
         keyNonStep: [],
         blocks: [
           {
             kind: 'section',
-            label: 'STYRKE & EKSPLOSIVITET FØRST',
-            meta: '~58 min',
+            label: 'STYRKE FØRST',
+            meta: '~47 min',
             items: [
-              {
-                id: 'ex_fre_plyo',
-                title: '0. Oppvarming & Eksplosivitet (8 min)',
-                work: 'Dynamisk hofte/ankel + 3×4 Box Jumps eller Stille lengdehopp (100 % eksplosiv innsats per hopp)',
-                note: 'Trener kraftutviklingshastighet (RFD) for akselerasjon og aktiverer nervesystemet før knebøy.',
-                pause: '75–90 sek'
-              },
               makeMainLiftBlock('kneboy', stateObj, dk, isDeload, isHeavyDay, isSick),
               makeMainLiftBlock('benk', stateObj, dk, isDeload, isHeavyDay, isSick),
               {
                 id: 'ex_bulgarske',
                 title: 'Bulgarske utfall',
                 work: (isDeload ? '2' : '3') + '×8–10 per bein',
-                note: 'Ettbeins styrke, hoftestabilitet og sterkere fraspark i løpesteget.',
+                note: 'Ettbeins styrke, stabilitet og sterkere fraspark i løpesteget.',
                 pause: '90 sek'
               },
               {
-                id: 'ex_fre_superset',
-                title: 'Supersett – Bakside & Kjerne (etter baseøvelsene)',
-                work: 'Rygghev / 45° hofteekstensjon 3×12 + Mage (hengende beinhev / kabelcrunch / planke) 3×12–15',
-                note: 'Kjøres alltid ETTER knebøy for å holde korsrygg og kjerne frisk til tunge løft.',
+                id: 'ex_fre_mage',
+                title: 'Mage / Kjerne',
+                work: 'Ab-wheel rollout (eller planke / kabelcrunch) 3×12–15',
+                note: 'Kjøres alltid ETTER knebøy. Ab-wheel bygger full kroppsspenning med armene over hodet.',
                 pause: '60 sek'
               }
             ]
@@ -1103,10 +1119,13 @@
     LEGACY_KEY: LEGACY_KEY,
     LIFT_ORDER: LIFT_ORDER,
     LIFT_META: LIFT_META,
+    KEY_LIFT_META: KEY_LIFT_META,
     CARDIO_TYPES: CARDIO_TYPES,
     toNum: toNum,
+    parseBestReps: parseBestReps,
     roundToStep: roundToStep,
     displayKg: displayKg,
+    formatAddedKg: formatAddedKg,
     speedToPace: speedToPace,
     calcEstimated1RM: calcEstimated1RM,
     calcWeightedBw1RM: calcWeightedBw1RM,
@@ -1166,6 +1185,23 @@
     el.classList.add('show');
     if(toastTimeout) clearTimeout(toastTimeout);
     toastTimeout = setTimeout(function(){ el.classList.remove('show'); }, 3600);
+  }
+
+  function handleToggleDone(dk){
+    if(isSickDay(state, dk)) return;
+    if(state.done[dk]){
+      delete state.done[dk];
+      syncStepLoadingForDate(state, dk);
+      save();
+      render();
+      showToast('Fullført-status fjernet – dagens Step Loading er tilbakestilt.');
+    } else {
+      state.done[dk] = true;
+      syncStepLoadingForDate(state, dk);
+      save();
+      render();
+      showToast('Økt satt som fullført – godkjente løft teller nå mot progresjon!');
+    }
   }
 
   /* ==================== RENDERERS ==================== */
@@ -1366,22 +1402,7 @@
       controls.classList.remove('hidden');
       toggle.disabled = isSick;
       toggle.textContent = isSick ? 'Sykdomsdag' : (done ? 'Angre fullført' : 'Fullfør økt');
-      toggle.onclick = function(){
-        if(isSickDay(state, dk)) return;
-        if(state.done[dk]){
-          delete state.done[dk];
-          syncStepLoadingForDate(state, dk);
-          save();
-          render();
-          showToast('Fullført-status fjernet – dagens Step Loading er tilbakestilt.');
-        } else {
-          state.done[dk] = true;
-          syncStepLoadingForDate(state, dk);
-          save();
-          render();
-          showToast('Økt satt som fullført – godkjente løft teller nå mot progresjon!');
-        }
-      };
+      toggle.onclick = function(){ handleToggleDone(dk); };
 
       const isHeavy = !isSick && !state.deloadActive && isHeavyDayMode(state, dk);
       $('modeNormalBtn').className = 'seg-btn' + (!isHeavy && !isSick ? ' active' : '');
@@ -1460,12 +1481,15 @@
     const cBox = $('cardioLogger');
     const accWrap = $('accessoryWrap');
     const accBox = $('accessoryLogger');
+    const completeWrap = $('loggerCompleteWrap');
+    const completeBtn = $('toggleDoneBottom');
     const hist = $('history');
 
     if(plan.type !== 'training'){
       sBox.innerHTML = '<p style="margin-top:8px;">Ingen økt å logge på hviledag.</p>';
       cBox.innerHTML = '';
       accWrap.classList.add('hidden');
+      if(completeWrap) completeWrap.classList.add('hidden');
       hist.innerHTML = '';
       return;
     }
@@ -1475,6 +1499,7 @@
       sBox.innerHTML = '<p style="margin-top:8px;">Logging og progresjon er satt på pause på sykedagen slik at du kan fokusere på å bli frisk.</p>';
       cBox.innerHTML = '';
       accWrap.classList.add('hidden');
+      if(completeWrap) completeWrap.classList.add('hidden');
       hist.innerHTML = '<div class="history">Status for ' + escHtml(dayLabel(date)) + ': Markert som Syk / Uvel (ikke talt som økt).</div>';
       return;
     }
@@ -1482,6 +1507,13 @@
     const isDeload = !!state.deloadActive;
     const isHeavy = !isDeload && isHeavyDayMode(state, dk);
     const isDone = !!state.done[dk];
+
+    if(completeWrap && completeBtn){
+      completeWrap.classList.remove('hidden');
+      completeBtn.textContent = isDone ? '✓ Økt fullført (trykk for å angre)' : '✓ Fullfør dagens økt';
+      completeBtn.className = isDone ? 'ghost' : 'primary';
+      completeBtn.onclick = function(){ handleToggleDone(dk); };
+    }
 
     let sHtml = '';
     plan.mainLifts.forEach(function(liftKey){
@@ -1501,7 +1533,7 @@
       const inputRpVal = (curLog.reps != null && curLog.reps !== '') ? curLog.reps : String(m.topReps);
 
       const prevText = prevLog
-        ? ('Forrige økt (' + shortDateNo(prevLog.date) + '): ' + displayKg(prevLog.kg) + ' kg × ' + prevLog.reps + (prevLog.deload ? ' (deload)' : (prevLog.approved ? ' ✓' : '')))
+        ? ('Forrige økt (' + shortDateNo(prevLog.date) + '): ' + displayKg(prevLog.kg) + ' kg × ' + prevLog.reps + (prevLog.deload ? ' (deload)' : (prevLog.heavyDay ? ' (-5%)' : (prevLog.approved ? ' ✓' : ''))))
         : 'Ingen tidligere logg registrert.';
 
       const plateauHtml = (!isDeload && !isHeavy && lift.failStreak >= 2)
@@ -1526,8 +1558,8 @@
         : (isHeavy
           ? ('Tung dag: ' + displayKg(effW) + ' kg')
           : (isPromotedToday
-            ? ('2/2 fullført → Neste: ' + displayKg(lift.weight) + ' kg')
-            : ('Mål: ' + displayKg(effW) + ' kg · Steg ' + count + '/2' + (isApprovedLogged && !isCountedToday ? ' (venter på Fullfør)' : ''))));
+            ? ('2/2 fullført → Neste: ' + (liftKey === 'dips' ? formatAddedKg(lift.weight) : displayKg(lift.weight) + ' kg'))
+            : ('Mål: ' + (liftKey === 'dips' ? formatAddedKg(effW) : displayKg(effW) + ' kg') + ' · Steg ' + count + '/2' + (isApprovedLogged && !isCountedToday ? ' (venter på Fullfør)' : ''))));
 
       sHtml +=
         '<div class="log-block">' +
@@ -1552,7 +1584,7 @@
       const cur = state.keyLogs[logId] || {};
       const prev = getPreviousKeyLog(state, item.id, dk);
       const prevText = prev
-        ? ('Forrige økt (' + shortDateNo(prev.date) + '): ' + (prev.kg ? displayKg(prev.kg) + ' kg × ' : '') + (prev.reps || '–') + ' reps')
+        ? ('Forrige økt (' + shortDateNo(prev.date) + '): ' + (item.id === 'hangups' ? (formatAddedKg(prev.kg) + ' × ') : (prev.kg ? displayKg(prev.kg) + ' kg × ' : '')) + (prev.reps || '–') + ' reps')
         : 'Ingen tidligere logg registrert.';
 
       sHtml +=
@@ -1560,7 +1592,7 @@
           '<b>' + escHtml(item.name) + '</b>' +
           '<div class="log-prev">' + escHtml(prevText) + '</div>' +
           '<div class="acc-row-inputs">' +
-            '<input id="key_kg_' + item.id + '" inputmode="decimal" placeholder="' + escHtml(item.placeholderKg || 'kg') + '" value="' + escHtml(cur.kg || '') + '">' +
+            '<input id="key_kg_' + item.id + '" inputmode="decimal" placeholder="' + escHtml(item.placeholderKg || 'kg') + '" value="' + escHtml(cur.kg != null ? cur.kg : '') + '">' +
             '<input id="key_rp_' + item.id + '" inputmode="text" placeholder="reps (f.eks. 6,6,5,5)" value="' + escHtml(cur.reps || '') + '">' +
             '<button type="button" class="ghost" data-save-key="' + item.id + '">Lagre</button>' +
           '</div>' +
@@ -1595,7 +1627,7 @@
         const rpVal = $('key_rp_' + kid).value.trim();
         state.keyLogs[dk + '|' + kid] = { kg: kgVal, reps: rpVal, date: dk, key: kid, ts: Date.now() };
         save();
-        showToast('Logg lagret!');
+        showToast((KEY_LIFT_META[kid] ? KEY_LIFT_META[kid].short : 'Øvelse') + ' lagret!');
         render();
       });
     });
@@ -1714,7 +1746,15 @@
     Object.values(state.liftLogs || {}).forEach(function(e){
       if(e && e.date === dk && LIFT_META[e.lift]){
         const tag = e.deload ? ' (deload)' : (e.heavyDay ? ' (-5%)' : (e.approved ? (isDone ? ' ✓' : ' · venter på fullført') : ''));
-        summaryParts.push(LIFT_META[e.lift].short + ': ' + displayKg(e.kg) + ' kg × ' + e.reps + tag);
+        const wStr = e.lift === 'dips' ? formatAddedKg(e.kg) : (displayKg(e.kg) + ' kg');
+        summaryParts.push(LIFT_META[e.lift].short + ': ' + wStr + ' × ' + e.reps + tag);
+      }
+    });
+    Object.values(state.keyLogs || {}).forEach(function(e){
+      if(e && e.date === dk && KEY_LIFT_META[e.key] && (e.kg !== '' || e.reps !== '')){
+        const meta = KEY_LIFT_META[e.key];
+        const wStr = meta.bwAware ? formatAddedKg(e.kg) : (e.kg ? displayKg(e.kg) + ' kg' : '');
+        summaryParts.push(meta.short + ': ' + (wStr ? wStr + ' × ' : '') + (e.reps || '–'));
       }
     });
     Object.values(state.cardioLogs || {}).forEach(function(e){
@@ -1743,20 +1783,20 @@
       '<div class="kpi-box"><b>' + buildWeeks + '/6</b><small>Bygguker til deload</small></div>';
 
     let anyEst = false;
-    $('e1rmGrid').innerHTML = LIFT_ORDER.map(function(lk){
+    const e1rmCards = LIFT_ORDER.map(function(lk){
       const isBwLift = (lk === 'dips');
       const logs = Object.values(state.liftLogs || {})
         .filter(function(e){
           if(!e || e.lift !== lk) return false;
           const w = toNum(e.kg);
-          const r = parseInt(e.reps, 10);
-          return isFinite(w) && (isBwLift ? w >= 0 : w > 0) && isFinite(r) && r > 0;
+          const r = parseBestReps(e.reps);
+          return isFinite(w) && (isBwLift ? w >= 0 : w > 0) && r > 0;
         });
       let e1rm = 0;
       let isEst = false;
       if(logs.length){
         logs.forEach(function(e){
-          const v = isBwLift ? calcWeightedBw1RM(e.kg, e.reps, bw) : calcEstimated1RM(e.kg, e.reps);
+          const v = isBwLift ? calcWeightedBw1RM(e.kg, parseBestReps(e.reps), bw) : calcEstimated1RM(e.kg, parseBestReps(e.reps));
           if(v > e1rm) e1rm = v;
         });
       } else {
@@ -1768,11 +1808,27 @@
       }
       const valStr = isBwLift ? ('+' + displayKg(e1rm) + ' kg') : (displayKg(e1rm) + ' kg');
       return '<div class="e1rm-item"><span>' + escHtml(LIFT_META[lk].short) + ' (1RM)</span><b>' + valStr + (isEst ? '*' : '') + '</b></div>';
-    }).join('');
+    });
+
+    // Add Hangups 1RM card (bodyweight-aware from keyLogs)
+    const hangLogs = Object.values(state.keyLogs || {})
+      .filter(function(e){ return e && e.key === 'hangups' && parseBestReps(e.reps) > 0; });
+    if(hangLogs.length){
+      let bestHang = -Infinity;
+      hangLogs.forEach(function(e){
+        const v = calcWeightedBw1RM(e.kg, parseBestReps(e.reps), bw);
+        if(v > bestHang) bestHang = v;
+      });
+      e1rmCards.push('<div class="e1rm-item"><span>Hangups (1RM)</span><b>+' + displayKg(Math.max(0, bestHang)) + ' kg</b></div>');
+    } else {
+      e1rmCards.push('<div class="e1rm-item"><span>Hangups (1RM)</span><b>–</b></div>');
+    }
+
+    $('e1rmGrid').innerHTML = e1rmCards.join('');
 
     const fn = $('e1rmFootnote');
     if(fn){
-      fn.textContent = 'Beregnet med Brzycki/Epley-formel (inkl. ' + displayKg(bw) + ' kg kroppsvekt for Dips).' +
+      fn.textContent = 'Beregnet med Brzycki/Epley-formel (inkl. ' + displayKg(bw) + ' kg kroppsvekt for Dips & Hangups).' +
         (anyEst ? ' * Estimert fra nåværende målvekt frem til første økt er logget.' : '');
     }
 
@@ -1781,32 +1837,47 @@
 
     const sel = $('statsSelect');
     if(statsMode === 'strength'){
-      if(LIFT_ORDER.indexOf(statsSelection) === -1) statsSelection = 'mark';
-      sel.innerHTML = LIFT_ORDER.map(function(lk){
-        return '<option value="' + lk + '"' + (statsSelection === lk ? ' selected' : '') + '>' + escHtml(LIFT_META[lk].name) + ' (Estimert 1RM)</option>';
+      const strengthOptions = LIFT_ORDER.concat(['hangups']);
+      if(strengthOptions.indexOf(statsSelection) === -1) statsSelection = 'mark';
+      sel.innerHTML = strengthOptions.map(function(lk){
+        const label = lk === 'hangups'
+          ? 'Hangups / Chinups (Estimert 1RM)'
+          : (LIFT_META[lk].name + ' (Estimert 1RM)');
+        return '<option value="' + lk + '"' + (statsSelection === lk ? ' selected' : '') + '>' + escHtml(label) + '</option>';
       }).join('');
 
-      const isBwLift = (statsSelection === 'dips');
-      const points = Object.values(state.liftLogs || {})
-        .filter(function(e){
-          if(!e || e.lift !== statsSelection) return false;
-          const w = toNum(e.kg);
-          return isFinite(w) && (isBwLift ? w >= 0 : w > 0);
-        })
-        .sort(function(a, b){ return a.date.localeCompare(b.date); })
-        .map(function(e){
-          const reps = parseInt(e.reps, 10);
-          let val = 0;
-          if(reps > 0){
-            val = isBwLift ? calcWeightedBw1RM(e.kg, reps, bw) : calcEstimated1RM(e.kg, reps);
-          } else {
-            val = toNum(e.kg);
-          }
-          return { date: e.date, value: Math.round(val * 10) / 10 };
-        });
+      if(statsSelection === 'hangups'){
+        const points = Object.values(state.keyLogs || {})
+          .filter(function(e){ return e && e.key === 'hangups' && parseBestReps(e.reps) > 0; })
+          .sort(function(a, b){ return a.date.localeCompare(b.date); })
+          .map(function(e){
+            const val = calcWeightedBw1RM(e.kg, parseBestReps(e.reps), bw);
+            return { date: e.date, value: Math.round(val * 10) / 10 };
+          });
+        $('statsChartWrap').innerHTML = buildSvgChart(points, '+kg (1RM)', 'Hangups');
+      } else {
+        const isBwLift = (statsSelection === 'dips');
+        const points = Object.values(state.liftLogs || {})
+          .filter(function(e){
+            if(!e || e.lift !== statsSelection) return false;
+            const w = toNum(e.kg);
+            return isFinite(w) && (isBwLift ? w >= 0 : w > 0);
+          })
+          .sort(function(a, b){ return a.date.localeCompare(b.date); })
+          .map(function(e){
+            const reps = parseBestReps(e.reps);
+            let val = 0;
+            if(reps > 0){
+              val = isBwLift ? calcWeightedBw1RM(e.kg, reps, bw) : calcEstimated1RM(e.kg, reps);
+            } else {
+              val = toNum(e.kg);
+            }
+            return { date: e.date, value: Math.round(val * 10) / 10 };
+          });
 
-      const unit = isBwLift ? '+kg (1RM)' : 'kg (1RM)';
-      $('statsChartWrap').innerHTML = buildSvgChart(points, unit, LIFT_META[statsSelection].short);
+        const unit = isBwLift ? '+kg (1RM)' : 'kg (1RM)';
+        $('statsChartWrap').innerHTML = buildSvgChart(points, unit, LIFT_META[statsSelection].short);
+      }
     } else {
       const cKeys = Object.keys(CARDIO_TYPES);
       if(cKeys.indexOf(statsSelection) === -1) statsSelection = 'intervaller4x4';
@@ -2073,12 +2144,12 @@
       render();
 
       if('serviceWorker' in navigator){
-        navigator.serviceWorker.register('./sw.js?v=84').then(function(reg){
+        navigator.serviceWorker.register('./sw.js?v=85').then(function(reg){
           if(reg && reg.update) reg.update();
         }).catch(function(){});
       }
     } catch(err){
-      console.error('Styrkeplan v8.4 init error:', err);
+      console.error('Styrkeplan v8.5 init error:', err);
       const line = $('weekLine');
       if(line) line.textContent = 'Feil ved oppstart: ' + (err && err.message ? err.message : String(err));
     }

@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="apple-touch-icon" href="icon-180.png?v=84">
-  <link rel="icon" type="image/svg+xml" href="icon.svg?v=84">
+  <link rel="apple-touch-icon" href="icon-180.png?v=85">
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=85">
   <meta name="theme-color" content="#0b0f17">
   <title>Styrkeplan</title>
-  <link rel="manifest" href="manifest.json?v=84">
-  <link rel="stylesheet" href="style.css?v=84">
+  <link rel="manifest" href="manifest.json?v=85">
+  <link rel="stylesheet" href="style.css?v=85">
 </head>
 <body data-theme="violet">
   <div class="safe-top-bar" aria-hidden="true"></div>
   <div class="bg-wrap" aria-hidden="true">
     <video id="bgVideo" class="bg-video" autoplay muted loop playsinline preload="metadata">
-      <source src="bg-loop.mp4?v=84" type="video/mp4">
+      <source src="bg-loop.mp4?v=85" type="video/mp4">
     </video>
     <div class="bg-tint"></div>
     <div class="bg-vignette"></div>
@@ -26,7 +26,7 @@
     <header class="topbar">
       <div>
         <div class="eyebrow" id="todayLine"></div>
-        <h1>Styrkeplan <span class="version-badge">v8.4</span></h1>
+        <h1>Styrkeplan <span class="version-badge">v8.5</span></h1>
         <p id="weekLine"></p>
       </div>
       <div class="top-actions">
@@ -99,7 +99,7 @@
             <h3 id="workoutTitle"></h3>
             <p id="workoutMeta"></p>
           </div>
-          <button class="primary" id="toggleDone">Fullfør økt</button>
+          <button class="primary" id="toggleDone" type="button">Fullfør økt</button>
         </div>
 
         <div id="workoutControls" class="workout-controls hidden">
@@ -128,6 +128,9 @@
             <span id="accChevron">▾</span>
           </button>
           <div id="accessoryLogger" class="acc-grid hidden"></div>
+        </div>
+        <div id="loggerCompleteWrap" class="logger-complete-wrap hidden">
+          <button class="primary" id="toggleDoneBottom" type="button" style="width:100%;">Fullfør økt</button>
         </div>
         <div id="history"></div>
       </section>
@@ -159,8 +162,8 @@
         <div class="progression-rules">
           <div><b>Step Loading (2 fullførte økter)</b><span>Mark/Knebøy +2,5 kg · Benk/Smal/Dips +1,25 kg</span></div>
           <div><b>Mandag (Styrke + Terskel)</b><span>Markløft &amp; Smal benk først → 3×8 min terskel på mølle</span></div>
-          <div><b>Onsdag (Overkropp + 4×4)</b><span>Hangups, Dips &amp; Hantelpress først → 4×4 intervaller etterpå</span></div>
-          <div><b>Fredag (Knebøy/Benk + Sone 2)</b><span>Spenst, Knebøy &amp; Benk først → 45–50 min Sone 2 etterpå</span></div>
+          <div><b>Onsdag (Overkropp + 4×4)</b><span>Hangups, Dips &amp; Skulderpress først → 4×4 intervaller etterpå</span></div>
+          <div><b>Fredag (Knebøy/Benk + Sone 2)</b><span>Knebøy, Benk &amp; Utfall først → 45–50 min Sone 2 etterpå</span></div>
         </div>
         <p class="progression-note">Energitips (ISSN): Fyll på med 500 ml vann (+ litt salt) og 30–40 g raske karbohydrater (banan, rosiner eller sportsdrikk) i overgangen mellom styrke og tredemølle.</p>
       </section>
@@ -234,6 +237,6 @@
 
   <div id="toastMsg" class="toast-msg" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=84" defer></script>
+  <script src="app.js?v=85" defer></script>
 </body>
 </html>
